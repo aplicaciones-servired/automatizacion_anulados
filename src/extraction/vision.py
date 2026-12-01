@@ -137,14 +137,14 @@ Reglas de lectura de la foto:
 3. Clasifica `motivo` y `nota` combinando la foto y el texto del mensaje:
    - Si dice `No imprimio` (escrito a mano en papel en blanco con los datos escritos o por mensaje):
      motivo = `NO IMPRESO`, nota = `No imprimio la serie` (NO uses `EN BLANCO` cuando dice `No imprimio`).
-   - Si mencionan que se acabo el rollo, `termino rollo`, papel cortado/incompleto al imprimir, o impresion cortada:
+   - Si el tiquete esta impreso sobre **papel blanco liso** (sin el fondo/marca de agua oficial de Gane) o mencionan `error rollo`, `error de rollo`, `rollo equivocado`, `rollo blanco`, `papel blanco`, `papeleria blanca` (sin ser caso `No imprimio`):
+     motivo = `EN BLANCO`, nota = `Formulario impreso en papel blanco` (NO uses `MAL IMPRESO` cuando imprimio completo en rollo de papel blanco).
+   - Si mencionan que se **acabo** o **termino** el rollo (`termino rollo`, `acabo el rollo`, papel cortado/incompleto al imprimir):
      motivo = `MAL IMPRESO`, nota = `Impresion incompleta (termino de rollo)`.
    - Si la impresion esta corrida/montada/superpuesta encima de otro texto:
      motivo = `MAL IMPRESO`, nota = `Informacion remontada`.
    - Si falta informacion o salio borrosa/incompleta sin ser fin de rollo:
      motivo = `MAL IMPRESO`, nota = `Informacion incompleta` (o `Serie ilegible` si la serie no se lee).
-   - Si el papel esta en blanco sin ser caso `No imprimio` (por ejemplo imprimio en papel blanco / fallo de cinta):
-     motivo = `EN BLANCO`, nota = `Formulario impreso en papel blanco`.
    - Si es **Quincenazo (`QZO`)** o **Dominguero (`4DM`)** (o mencionan promocional / "Anular quincenazo" / "Dominguero" / "ANULADO") y NO indican un dano de impresion ni error de loteria/valor/serie especifico:
      motivo = `PROMOCIONAL`, nota = `Otros`.
    - Si mencionan promocional con otra causal especifica de la lista, usa motivo = `PROMOCIONAL` y esa nota.
@@ -365,16 +365,28 @@ def extract_with_gemini(
 def infer_motivo_nota_from_text(combined_text: str) -> tuple[str | None, str | None]:
     """Heurística para inferir `motivo` y `nota` a partir del texto del mensaje/OCR."""
     low = combined_text.lower()
+    if any(k in low for k in ("no imprim", "sin imprimir")):
+        return ("NO IMPRESO", "No imprimio la serie")
+    if any(
+        k in low
+        for k in (
+            "error rollo",
+            "error de rollo",
+            "rollo blanco",
+            "rollo equivocado",
+            "papeleria blanca",
+            "papelería blanca",
+            "papel blanco",
+            "blanco",
+        )
+    ):
+        return ("EN BLANCO", "Formulario impreso en papel blanco")
     if any(k in low for k in ("rollo", "termino el rollo", "acabó el rollo", "acabo el rollo", "incompleta")):
         return ("MAL IMPRESO", "Impresion incompleta (termino de rollo)")
     if any(k in low for k in ("remont", "encima")):
         return ("MAL IMPRESO", "Informacion remontada")
     if any(k in low for k in ("cortad", "dañad", "danad", "roto")):
         return ("MAL IMPRESO", "Formulario cortado o danado")
-    if any(k in low for k in ("no imprim", "sin imprimir")):
-        return ("NO IMPRESO", "No imprimio la serie")
-    if any(k in low for k in ("blanco", "papel blanco")):
-        return ("EN BLANCO", "Formulario impreso en papel blanco")
     if any(k in low for k in ("loteria", "lotería", "equivoc")):
         return ("BIEN IMPRESO", "Error en la loteria")
     if "valor" in low:

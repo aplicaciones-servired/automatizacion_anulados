@@ -417,6 +417,14 @@ class StorageAndHeuristicsTests(unittest.TestCase):
             infer_motivo_nota_from_text("Bien impreso pero se equivocaron de loteria"),
             ("BIEN IMPRESO", "Error en la loteria"),
         )
+        self.assertEqual(
+            infer_motivo_nota_from_text("Anular error rollo"),
+            ("EN BLANCO", "Formulario impreso en papel blanco"),
+        )
+        self.assertEqual(
+            infer_motivo_nota_from_text("Imprimio en papeleria blanca"),
+            ("EN BLANCO", "Formulario impreso en papel blanco"),
+        )
 
 
 class VisionFailoverTests(unittest.TestCase):
