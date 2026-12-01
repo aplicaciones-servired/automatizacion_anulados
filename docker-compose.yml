@@ -29,3 +29,10 @@ services:
       timeout: 5s
       retries: 3
       start_period: 25s
+
+networks:
+  default:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 192.168.245.0/24

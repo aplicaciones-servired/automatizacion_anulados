@@ -67,7 +67,11 @@ pipeline {
 
         stage('Desplegar servicio') {
             steps {
-                sh 'docker compose up -d --remove-orphans'
+                sh '''
+                    set -e
+                    docker compose down --remove-orphans || true
+                    docker compose up -d --remove-orphans
+                '''
             }
         }
 
@@ -95,7 +99,7 @@ pipeline {
 
     post {
         failure {
-            sh 'docker compose logs --tail=80 || true'
+            sh 'ip route get 172.20.1.92 || true; docker compose logs --tail=80 || true'
         }
     }
 }
