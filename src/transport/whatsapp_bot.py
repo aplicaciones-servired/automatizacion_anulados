@@ -12,8 +12,12 @@ import re
 import time
 import unicodedata
 
+from typing import TYPE_CHECKING
+
 from PIL import Image
-from playwright.sync_api import Page, sync_playwright
+
+if TYPE_CHECKING:
+    from playwright.sync_api import Page
 
 from src.core.config import Settings
 from src.business.processor import AnnulmentProcessor, format_alert_message
@@ -1184,6 +1188,8 @@ def run_whatsapp_loop(settings: Settings, processor: AnnulmentProcessor, process
     queued_ids: set[str] = set()
     pending_alerts: deque[tuple[str, str]] = deque()
     should_reply = (not settings.dry_run) or settings.wa_reply_in_dry_run
+
+    from playwright.sync_api import sync_playwright
 
     with sync_playwright() as p:
         try:
