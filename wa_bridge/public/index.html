@@ -358,12 +358,6 @@
       gap: 16px;
       align-items: start;
     }
-    .grid-charts {
-      display: grid;
-      grid-template-columns: 320px minmax(0, 1fr) 290px;
-      gap: 16px;
-      align-items: stretch;
-    }
     .stack { display: flex; flex-direction: column; gap: 16px; }
 
     /* KPI Card */
@@ -723,7 +717,6 @@
     .toast.warn { border-left-color: var(--warn); }
 
     @media (max-width: 1160px) {
-      .grid-charts { grid-template-columns: 1fr; }
       .grid-panel { grid-template-columns: 1fr; }
       .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     }
@@ -815,6 +808,10 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></svg>
             <span class="nav-label">Panel y QR</span>
           </button>
+          <button class="nav-btn" data-tab="charts">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+            <span class="nav-label">Gráficas</span>
+          </button>
           <button class="nav-btn" data-tab="records">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/><rect x="9" y="3" width="6" height="4" rx="1"/><path d="M9 12h6M9 16h4"/></svg>
             <span class="nav-label">Registros</span>
@@ -889,7 +886,7 @@
             </div>
           </div>
 
-          <!-- QR + Groups & Charts -->
+          <!-- QR + Groups & Recent Records -->
           <div class="grid-panel">
             <div class="card">
               <div class="card-head">
@@ -906,55 +903,60 @@
               </div>
             </div>
 
-            <div class="stack">
-              <div class="grid-charts">
-                <div class="card">
-                  <div class="card-head">
-                    <h3 class="card-title">Distribución por estado</h3>
-                  </div>
-                  <div id="donut-container" class="donut-wrap"></div>
-                </div>
-
-                <div class="card">
-                  <div class="card-head">
-                    <h3 class="card-title">Actividad últimos 7 días</h3>
-                    <span class="muted" style="font-size: 11.5px;">Anulados vs Fallos</span>
-                  </div>
-                  <div id="barchart-container" class="bar-chart-wrap"></div>
-                </div>
-
-                <div class="card">
-                  <div class="card-head">
-                    <h3 class="card-title">Desglose por Zona</h3>
-                  </div>
-                  <div id="zone-breakdown" class="stack" style="gap: 10px;"></div>
-                </div>
+            <div class="card">
+              <div class="card-head">
+                <h3 class="card-title">Últimas solicitudes procesadas</h3>
+                <button id="btn-go-records" class="btn btn-sm">Ver todas →</button>
               </div>
-
-              <div class="card">
-                <div class="card-head">
-                  <h3 class="card-title">Últimas solicitudes procesadas</h3>
-                  <button id="btn-go-records" class="btn btn-sm">Ver todas →</button>
-                </div>
-                <div class="table-wrap">
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>Hora</th>
-                        <th>Zona / Grupo</th>
-                        <th>Serie · Número</th>
-                        <th>Motivo</th>
-                        <th>Valor</th>
-                        <th>Estado</th>
-                        <th>Código</th>
-                        <th></th>
-                      </tr>
-                    </thead>
-                    <tbody id="recent-tbody"></tbody>
-                  </table>
-                </div>
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Hora</th>
+                      <th>Zona / Grupo</th>
+                      <th>Serie · Número</th>
+                      <th>Motivo</th>
+                      <th>Valor</th>
+                      <th>Estado</th>
+                      <th>Código</th>
+                      <th></th>
+                    </tr>
+                  </thead>
+                  <tbody id="recent-tbody"></tbody>
+                </table>
               </div>
             </div>
+          </div>
+        </section>
+
+        <!-- TAB 2: GRÁFICAS -->
+        <section id="tab-charts" class="tab-section stack hidden">
+          <div class="grid-2">
+            <div class="card">
+              <div class="card-head">
+                <h3 class="card-title">Distribución por estado</h3>
+                <button id="btn-refresh-charts" class="btn btn-sm">Actualizar</button>
+              </div>
+              <div id="donut-container" class="donut-wrap" style="padding: 12px 0;"></div>
+            </div>
+
+            <div class="card">
+              <div class="card-head">
+                <h3 class="card-title">Actividad últimos 7 días</h3>
+                <div style="display: flex; align-items: center; gap: 12px; font-size: 12px;" class="muted">
+                  <span style="display: inline-flex; align-items: center; gap: 5px;"><span class="legend-swatch" style="background:#10b981"></span>Anulados</span>
+                  <span style="display: inline-flex; align-items: center; gap: 5px;"><span class="legend-swatch" style="background:#f59e0b"></span>Fallos</span>
+                </div>
+              </div>
+              <div id="barchart-container" class="bar-chart-wrap" style="padding: 8px 0;"></div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h3 class="card-title">Desglose por Zona</h3>
+            </div>
+            <div id="zone-breakdown" class="grid-2"></div>
           </div>
         </section>
 
@@ -1390,6 +1392,7 @@
     // Tabs
     const TAB_TITLES = {
       panel: "Panel y Conexión WhatsApp",
+      charts: "Gráficas y Estadísticas",
       records: "Registros de Anulaciones",
       logs: "Logs en Vivo del Sistema",
       learning: "Aprendizaje Continuo y Reglas",
@@ -1402,6 +1405,7 @@
       document.querySelectorAll(".tab-section").forEach((s) => s.classList.toggle("hidden", s.id !== "tab-" + tab));
       const titleEl = $("topbar-title");
       if (titleEl) titleEl.textContent = TAB_TITLES[tab] || "Panel";
+      if (tab === "charts") loadStats();
       if (tab === "records") loadRecords();
       if (tab === "learning") { loadLearning(); ensureCatalogCache(); }
       if (tab === "config") { renderConfig(); loadCatalog(); }
@@ -1620,7 +1624,7 @@
       }).join("");
 
       $("barchart-container").innerHTML = `
-        <svg viewBox="0 0 ${w} ${h}" width="100%" style="min-width: 280px; max-height: 165px;">
+        <svg viewBox="0 0 ${w} ${h}" width="100%" style="min-width: 280px; max-height: 210px;">
           <line x1="8" y1="${padT + plotH}" x2="${w - 8}" y2="${padT + plotH}" stroke="rgba(148,163,184,0.25)"/>
           ${bars}
         </svg>`;
@@ -2022,11 +2026,12 @@
         showLogin();
       });
 
-      // Sidebar nav
+      // Nav & quick actions
       document.querySelectorAll(".nav-btn").forEach((btn) => {
         btn.addEventListener("click", () => switchTab(btn.dataset.tab));
       });
       $("btn-go-records").addEventListener("click", () => switchTab("records"));
+      $("btn-refresh-charts").addEventListener("click", () => loadStats().catch((err) => toast(err.message, "err")));
 
       // Topbar controls
       $("btn-pause-resume").addEventListener("click", () => {
