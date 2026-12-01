@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import unicodedata
 from pathlib import Path
 
@@ -11,7 +12,7 @@ from src.infrastructure.control_anulados import ControlAnuladosClient
 from src.core.models import ExtractedTicket, LookupResult, ProcessOutcome, ZONA_NAMES, normalize_numero
 from src.business.puntos_venta import PuntosVentaCatalog, format_observacion
 from src.business.rules import validate_series_for_zona, validate_ticket_for_annulment
-from src.infrastructure.storage import AuditStorage
+from src.infrastructure.storage import AuditStorage, _norm_learning_pattern
 from src.extraction.vision import extract_ticket_info, extract_tickets_batch
 
 logger = logging.getLogger(__name__)
@@ -135,6 +136,30 @@ def _is_non_annulment_text(texto_mensaje: str) -> bool:
     return "devolucion de loter" in norm or "fraccion" in norm
 
 
+_NOISE_PHRASES_RE = re.compile(
+    r"\b(?:hola|buenos\s+dias|buenas\s+tardes|buenas\s+noches|por\s*favor|para\s+anular|"
+    r"me\s+colabora[ns]?|me\s+ayuda[ns]?|gracias|valor|precio|cedula|c\.?c\.?)\b",
+    flags=re.IGNORECASE,
+)
+
+
+def _extract_clean_motivo_phrase(texto_mensaje: str) -> str:
+    """Extrae una frase útil de motivo desde el texto de WhatsApp, filtrando saludos y códigos."""
+    if not texto_mensaje:
+        return ""
+    norm = "".join(
+        ch for ch in unicodedata.normalize("NFD", texto_mensaje) if unicodedata.category(ch) != "Mn"
+    )
+    cleaned = re.sub(r"\b(?:G1S|G1M|100|200)\s*-?\s*\d{4,10}\b", " ", norm, flags=re.IGNORECASE)
+    cleaned = re.sub(r"\b\d{4,12}\b", " ", cleaned)
+    cleaned = _NOISE_PHRASES_RE.sub(" ", cleaned)
+    cleaned = re.sub(r"[^a-zA-Z0-9\s]", " ", cleaned)
+    cleaned = " ".join(cleaned.split()).strip()
+    if len(cleaned) < 6 or len(cleaned) > 120 or not any(ch.isalpha() for ch in cleaned):
+        return ""
+    return cleaned.upper()
+
+
 class AnnulmentProcessor:
     """Coordina la lectura de foto, validación y registro en `controlanulados2`."""
 
@@ -173,7 +198,7 @@ class AnnulmentProcessor:
             dup.reply_text = format_whatsapp_reply(dup)
             return ([dup], "")
 
-        if _is_non_annulment_text(texto_mensaje):
+        if _is_non_annulment_text(texto_mensaje) or self.storage.find_ignore_pattern(texto_mensaje, zona):
             ignored = ProcessOutcome(
                 estado="IGNORADO",
                 zona=zona,
@@ -185,11 +210,17 @@ class AnnulmentProcessor:
             return ([ignored], "")
 
         try:
+            learning_ctx = self.storage.build_gemini_learning_context(zona)
+            extract_kwargs: dict[str, object] = {
+                "gemini_api_key": self.settings.gemini_api_key,
+                "gemini_model": self.settings.gemini_model,
+            }
+            if learning_ctx:
+                extract_kwargs["learning_context"] = learning_ctx
             batch = extract_tickets_batch(
                 foto_path,
                 texto_mensaje,
-                gemini_api_key=self.settings.gemini_api_key,
-                gemini_model=self.settings.gemini_model,
+                **extract_kwargs,
             )
         except Exception as exc:
             err = ProcessOutcome(
@@ -269,7 +300,9 @@ class AnnulmentProcessor:
             outcome.reply_text = format_whatsapp_reply(outcome)
             return outcome
 
-        if override_extraction is None and _is_non_annulment_text(texto_mensaje):
+        if override_extraction is None and (
+            _is_non_annulment_text(texto_mensaje) or self.storage.find_ignore_pattern(texto_mensaje, zona)
+        ):
             outcome = ProcessOutcome(
                 estado="IGNORADO",
                 zona=zona,
@@ -285,11 +318,17 @@ class AnnulmentProcessor:
             if override_extraction is not None:
                 extracted = override_extraction
             elif foto_path is not None:
+                learning_ctx = self.storage.build_gemini_learning_context(zona)
+                extract_kwargs: dict[str, object] = {
+                    "gemini_api_key": self.settings.gemini_api_key,
+                    "gemini_model": self.settings.gemini_model,
+                }
+                if learning_ctx:
+                    extract_kwargs["learning_context"] = learning_ctx
                 extracted = extract_ticket_info(
                     foto_path,
                     texto_mensaje,
-                    gemini_api_key=self.settings.gemini_api_key,
-                    gemini_model=self.settings.gemini_model,
+                    **extract_kwargs,
                 )
             else:
                 raise RuntimeError("No se recibió imagen ni datos extraídos para procesar.")
@@ -375,6 +414,17 @@ class AnnulmentProcessor:
                     self._save(outcome, wa_message_id, grupo, remitente, foto_path, texto_mensaje)
                 return outcome
 
+        if not (extracted.motivo and extracted.nota):
+            learned_mot = self.storage.find_motivo_pattern(texto_mensaje, zona)
+            if learned_mot:
+                updates: dict[str, str] = {}
+                if not extracted.motivo and learned_mot.get("motivo"):
+                    updates["motivo"] = str(learned_mot["motivo"])
+                if not extracted.nota and learned_mot.get("nota"):
+                    updates["nota"] = str(learned_mot["nota"])
+                if updates:
+                    extracted = extracted.model_copy(update=updates)
+
         validation = validate_ticket_for_annulment(
             extracted,
             lookup,
@@ -453,6 +503,12 @@ class AnnulmentProcessor:
                 if pv_raw
                 else self.puntos_venta.match_in_text(texto_mensaje, zona=zona)
             )
+        if matched_pv is None:
+            learned_pdv = self.storage.find_pdv_alias(pv_raw or texto_mensaje, zona)
+            if learned_pdv:
+                codigo_obj = str(learned_pdv.get("valor_objetivo") or "").strip()
+                if codigo_obj:
+                    matched_pv = self.puntos_venta.get_by_codigo(codigo_obj, zona=zona) or self.puntos_venta.get_by_codigo(codigo_obj)
         obs_final = format_observacion(validation.observaciones, pv_raw, matched_pv)
 
         try:
@@ -497,9 +553,66 @@ class AnnulmentProcessor:
             payload_simulado=payload,
         )
         outcome.reply_text = format_whatsapp_reply(outcome)
+        saved_id: int | None = None
         if persist:
-            self._save(outcome, wa_message_id, grupo, remitente, foto_path, texto_mensaje)
+            saved_id = self._save(outcome, wa_message_id, grupo, remitente, foto_path, texto_mensaje)
+            self._auto_learn(
+                zona=zona,
+                estado=estado,
+                pdv_code_db=pdv_code_db,
+                pv_raw=pv_raw,
+                matched_pv=matched_pv,
+                texto_mensaje=texto_mensaje,
+                motivo=validation.motivo,
+                nota=validation.nota,
+                saved_id=saved_id,
+            )
         return outcome
+
+    def _auto_learn(
+        self,
+        *,
+        zona: str,
+        estado: str,
+        pdv_code_db: str,
+        pv_raw: str | None,
+        matched_pv,
+        texto_mensaje: str,
+        motivo: str,
+        nota: str,
+        saved_id: int | None,
+    ) -> None:
+        """Aprende silenciosamente alias de PDV y patrones de motivo desde casos validados."""
+        try:
+            if pdv_code_db and matched_pv is not None and pv_raw and len(pv_raw.strip()) >= 4:
+                raw_norm = _norm_learning_pattern(pv_raw)
+                official_norm = _norm_learning_pattern(matched_pv.nombre_pdv)
+                code_norm = _norm_learning_pattern(matched_pv.codigo_pdv)
+                if raw_norm and raw_norm not in {official_norm, code_norm} and not raw_norm.startswith("PDV "):
+                    self.storage.upsert_learning(
+                        tipo="pdv_alias",
+                        origen="auto",
+                        zona=zona,
+                        patron=pv_raw,
+                        valor_objetivo=matched_pv.codigo_pdv,
+                        etiqueta=matched_pv.nombre_pdv,
+                        solicitud_id=saved_id,
+                    )
+
+            if estado == "ANULADO" and motivo and nota:
+                phrase = _extract_clean_motivo_phrase(texto_mensaje)
+                if phrase:
+                    self.storage.upsert_learning(
+                        tipo="motivo_patron",
+                        origen="auto",
+                        zona=zona,
+                        patron=phrase,
+                        valor_objetivo=f"{motivo}|{nota}",
+                        etiqueta="Auto-aprendido",
+                        solicitud_id=saved_id,
+                    )
+        except Exception as exc:
+            logger.debug("Auto-aprendizaje omitido sin afectar operación: %s", exc)
 
     def _save(
         self,
@@ -509,8 +622,8 @@ class AnnulmentProcessor:
         remitente: str,
         foto_path: Path | None,
         texto_mensaje: str,
-    ) -> None:
-        self.storage.save_solicitud(
+    ) -> int:
+        return self.storage.save_solicitud(
             wa_message_id=wa_message_id,
             grupo=grupo,
             zona=outcome.zona,

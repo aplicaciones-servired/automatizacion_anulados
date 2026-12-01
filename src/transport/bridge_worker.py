@@ -174,6 +174,65 @@ def handle_command(
                 "items": matched[:limit],
             }
 
+        if action == "list_learning":
+            return {
+                "type": "learning",
+                "id": req_id,
+                "summary": processor.storage.get_learning_summary(),
+                "items": processor.storage.list_learning(
+                    tipo=str(cmd.get("tipo") or ""),
+                    zona=str(cmd.get("zona") or ""),
+                    limit=int(cmd.get("limit") or 200),
+                ),
+            }
+
+        if action == "add_learning":
+            raw_sol_id = cmd.get("solicitud_id")
+            sol_id = int(raw_sol_id) if raw_sol_id is not None and str(raw_sol_id).strip() != "" else None
+            item = processor.storage.upsert_learning(
+                tipo=str(cmd.get("tipo") or ""),
+                origen=str(cmd.get("origen") or "manual"),
+                zona=str(cmd.get("zona") or ""),
+                patron=str(cmd.get("patron") or ""),
+                valor_objetivo=str(cmd.get("valor_objetivo") or ""),
+                etiqueta=str(cmd.get("etiqueta") or ""),
+                solicitud_id=sol_id,
+            )
+            log.info(
+                "Regla de aprendizaje guardada [%s/%s] patron='%s' -> '%s'",
+                item["tipo"],
+                item["origen"],
+                item["patron"],
+                item["valor_objetivo"],
+            )
+            return {
+                "type": "learning_saved",
+                "id": req_id,
+                "item": item,
+            }
+
+        if action == "toggle_learning":
+            raw_id = cmd.get("rule_id")
+            if raw_id is None or str(raw_id).strip() == "":
+                raise ValueError("El comando 'toggle_learning' requiere 'rule_id'.")
+            ok = processor.storage.toggle_learning(int(raw_id), bool(cmd.get("activo", True)))
+            return {
+                "type": "learning_toggled",
+                "id": req_id,
+                "ok": ok,
+            }
+
+        if action == "delete_learning":
+            raw_id = cmd.get("rule_id")
+            if raw_id is None or str(raw_id).strip() == "":
+                raise ValueError("El comando 'delete_learning' requiere 'rule_id'.")
+            ok = processor.storage.delete_learning(int(raw_id))
+            return {
+                "type": "learning_deleted",
+                "id": req_id,
+                "ok": ok,
+            }
+
         return {
             "type": "error",
             "id": req_id,

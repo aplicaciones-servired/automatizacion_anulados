@@ -495,6 +495,63 @@ function createDashboardServer({ config, worker, getBotState, actions }) {
         return;
       }
 
+      if (method === 'GET' && pathname === '/api/learning') {
+        const resp = await worker.sendCommand({
+          cmd: 'list_learning',
+          tipo: urlObj.searchParams.get('tipo') || '',
+          zona: urlObj.searchParams.get('zona') || '',
+          limit: Number(urlObj.searchParams.get('limit') || 300),
+        });
+        sendJson(res, 200, { summary: resp.summary || {}, items: resp.items || [] });
+        return;
+      }
+
+      if (method === 'POST' && pathname === '/api/learning') {
+        const body = await readJsonBody(req);
+        const resp = await worker.sendCommand({
+          cmd: 'add_learning',
+          tipo: body.tipo || '',
+          origen: 'manual',
+          zona: body.zona || '',
+          patron: body.patron || '',
+          valor_objetivo: body.valor_objetivo || '',
+          etiqueta: body.etiqueta || '',
+          solicitud_id: body.solicitud_id ?? null,
+        });
+        sendJson(res, 200, { ok: true, item: resp.item || null });
+        return;
+      }
+
+      if (method === 'POST' && /^\/api\/learning\/\d+\/toggle$/.test(pathname)) {
+        const ruleId = Number(pathname.split('/')[3]);
+        const body = await readJsonBody(req);
+        const resp = await worker.sendCommand({
+          cmd: 'toggle_learning',
+          rule_id: ruleId,
+          activo: Boolean(body.activo),
+        });
+        if (!resp.ok) {
+          sendJson(res, 404, { error: 'Regla no encontrada.' });
+          return;
+        }
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+
+      if (method === 'DELETE' && /^\/api\/learning\/\d+$/.test(pathname)) {
+        const ruleId = Number(pathname.split('/')[3]);
+        const resp = await worker.sendCommand({
+          cmd: 'delete_learning',
+          rule_id: ruleId,
+        });
+        if (!resp.ok) {
+          sendJson(res, 404, { error: 'Regla no encontrada.' });
+          return;
+        }
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+
       if (method === 'POST' && pathname.startsWith('/api/control/')) {
         const actionName = pathname.slice('/api/control/'.length);
         const fn = actions && actions[actionName];

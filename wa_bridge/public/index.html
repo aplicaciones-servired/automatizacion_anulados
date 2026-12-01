@@ -375,6 +375,7 @@
       <button class="tab-btn active" data-tab="panel" onclick="switchTab('panel')">Panel y QR</button>
       <button class="tab-btn" data-tab="records" onclick="switchTab('records')">Registros</button>
       <button class="tab-btn" data-tab="logs" onclick="switchTab('logs')">Logs en Vivo</button>
+      <button class="tab-btn" data-tab="learning" onclick="switchTab('learning')">Aprendizaje</button>
       <button class="tab-btn" data-tab="config" onclick="switchTab('config')">Configuración y Catálogo PDV</button>
     </nav>
 
@@ -540,6 +541,104 @@
           </div>
         </div>
       </section>
+
+      <!-- TAB 5: APRENDIZAJE -->
+      <section id="tab-learning" class="tab-panel">
+        <div class="grid-kpis">
+          <div class="card">
+            <div class="kpi-label">Reglas Activas</div>
+            <div class="kpi-val" id="learnActive">0</div>
+            <div class="kpi-sub" id="learnTotal">Total registradas: 0</div>
+          </div>
+          <div class="card">
+            <div class="kpi-label">Auto-Aprendidas</div>
+            <div class="kpi-val" id="learnAuto">0</div>
+            <div class="kpi-sub">Desde casos reales validados</div>
+          </div>
+          <div class="card">
+            <div class="kpi-label">Enseñadas (Manual)</div>
+            <div class="kpi-val" id="learnManual">0</div>
+            <div class="kpi-sub">Prioridad sobre reglas automáticas</div>
+          </div>
+          <div class="card">
+            <div class="kpi-label">Veces Aplicadas</div>
+            <div class="kpi-val" id="learnHits">0</div>
+            <div class="kpi-sub">Aciertos reutilizados</div>
+          </div>
+        </div>
+
+        <div class="card" style="margin-bottom:16px;">
+          <h2>Enseñar nueva regla al bot</h2>
+          <form id="learnForm" class="toolbar" onsubmit="submitLearningForm(event)">
+            <select id="learnTipo" onchange="updateLearnFormFields()">
+              <option value="instruccion">Instrucción para Gemini Vision</option>
+              <option value="motivo_patron">Patrón de texto → Motivo y Causal</option>
+              <option value="pdv_alias">Alias de Punto de Venta → Código PDV</option>
+              <option value="ignorar_patron">Patrón para Ignorar (no anulación)</option>
+            </select>
+            <select id="learnZona">
+              <option value="">Ambas empresas</option>
+              <option value="39628">SERVIRED (39628)</option>
+              <option value="39627">MULTIRED (39627)</option>
+            </select>
+            <input id="learnPatron" type="text" required placeholder="Texto o palabra clave que envía la asesora" style="flex:1; min-width:220px;" />
+            <input id="learnValorText" type="text" placeholder="Regla / Código PDV oficial" style="flex:1; min-width:220px;" />
+            <select id="learnMotivo" style="display:none;">
+              <option value="NO IMPRESO">NO IMPRESO</option>
+              <option value="MAL IMPRESO">MAL IMPRESO</option>
+              <option value="BIEN IMPRESO">BIEN IMPRESO</option>
+              <option value="EN BLANCO">EN BLANCO</option>
+              <option value="PROMOCIONAL">PROMOCIONAL</option>
+            </select>
+            <select id="learnNota" style="display:none;">
+              <option value="No imprimio la serie">No imprimio la serie</option>
+              <option value="Impresion incompleta (termino de rollo)">Impresion incompleta (termino de rollo)</option>
+              <option value="Informacion remontada">Informacion remontada</option>
+              <option value="Informacion incompleta">Informacion incompleta</option>
+              <option value="Error en el valor del formulario">Error en el valor del formulario</option>
+              <option value="Error en el numero de serie">Error en el numero de serie</option>
+              <option value="Error en la loteria">Error en la loteria</option>
+              <option value="Formulario impreso en papel blanco">Formulario impreso en papel blanco</option>
+              <option value="Serie ilegible">Serie ilegible</option>
+              <option value="Formulario cortado o danado">Formulario cortado o danado</option>
+              <option value="Formulario no llego fisico">Formulario no llego fisico</option>
+              <option value="Impreso en lapiz">Impreso en lapiz</option>
+              <option value="Otros">Otros</option>
+            </select>
+            <input id="learnEtiqueta" type="text" placeholder="Etiqueta opcional" style="min-width:140px;" />
+            <button type="submit" class="primary">Guardar enseñanza</button>
+          </form>
+        </div>
+
+        <div class="card">
+          <div class="toolbar">
+            <h2 style="margin:0; margin-right:auto;">Memoria aprendida</h2>
+            <select id="learnFilterTipo" onchange="loadLearning()">
+              <option value="">Todos los tipos</option>
+              <option value="instruccion">Instrucción</option>
+              <option value="motivo_patron">Motivo / Causal</option>
+              <option value="pdv_alias">Alias PDV</option>
+              <option value="ignorar_patron">Ignorar</option>
+            </select>
+            <select id="learnFilterZona" onchange="loadLearning()">
+              <option value="">Todas las empresas</option>
+              <option value="39628">SERVIRED (39628)</option>
+              <option value="39627">MULTIRED (39627)</option>
+            </select>
+            <button onclick="loadLearning()">Actualizar</button>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>ID</th><th>Tipo</th><th>Origen</th><th>Empresa</th><th>Patrón</th><th>Valor / Regla</th><th>Usos</th><th>Estado</th><th>Acciones</th>
+                </tr>
+              </thead>
+              <tbody id="learningTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
     </main>
   </div>
 
@@ -665,6 +764,7 @@
         panel.classList.toggle('active', panel.id === `tab-${tabName}`);
       });
       if (tabName === 'records') loadRecords(currentOffset);
+      if (tabName === 'learning') loadLearning();
       if (tabName === 'config') loadCatalog();
     }
 
@@ -895,10 +995,165 @@
         const photoHtml = rec.foto_name
           ? `<div style="text-align:center;"><img class="photo-preview" src="/api/photo/${encodeURIComponent(rec.foto_name)}" alt="Foto formulario" /></div>`
           : `<div class="muted">Sin imagen asociada.</div>`;
-        document.getElementById('modalBody').innerHTML = `<div>${infoHtml}</div><div>${photoHtml}</div>`;
+        const defaultPatron = (rec.texto_mensaje || rec.observaciones || '').trim();
+        const teachHtml =
+          `<div style="margin-top:14px; padding-top:12px; border-top:1px solid var(--border);">` +
+          `<h3 style="margin:0 0 8px; font-size:0.9rem;">Enseñar al bot desde este caso</h3>` +
+          `<div style="display:flex; flex-direction:column; gap:8px;">` +
+          `<select id="modalTeachTipo">` +
+          `<option value="instruccion">Instrucción para Gemini</option>` +
+          `<option value="motivo_patron">Patrón texto → Motivo|Causal</option>` +
+          `<option value="pdv_alias">Alias PDV → Código oficial</option>` +
+          `<option value="ignorar_patron">Ignorar mensajes similares</option>` +
+          `</select>` +
+          `<input id="modalTeachPatron" type="text" value="${escapeHtml(defaultPatron)}" placeholder="Frase / nombre escrito en foto o chat" />` +
+          `<input id="modalTeachValor" type="text" value="${escapeHtml(rec.motivo ? `${rec.motivo}|${rec.nota || ''}` : '')}" placeholder="Regla, MOTIVO|Causal o código PDV" />` +
+          `<button class="primary" onclick="saveTeachFromModal(${Number(rec.id)}, '${escapeHtml(rec.zona || '')}')">Guardar enseñanza</button>` +
+          `</div>` +
+          `</div>`;
+        document.getElementById('modalBody').innerHTML = `<div>${infoHtml}${teachHtml}</div><div>${photoHtml}</div>`;
         document.getElementById('detailModal').classList.add('open');
       } catch (err) {
         showToast(`Error cargando detalle: ${err.message}`);
+      }
+    }
+
+    async function saveTeachFromModal(solicitudId, zona) {
+      try {
+        const tipo = document.getElementById('modalTeachTipo').value;
+        const patron = document.getElementById('modalTeachPatron').value.trim();
+        const valor = document.getElementById('modalTeachValor').value.trim();
+        await apiFetch('/api/learning', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            tipo,
+            zona,
+            patron,
+            valor_objetivo: tipo === 'ignorar_patron' ? (valor || 'IGNORAR') : valor,
+            etiqueta: `Caso #${solicitudId}`,
+            solicitud_id: solicitudId,
+          }),
+        });
+        showToast('Enseñanza guardada en la memoria del bot');
+        if (document.getElementById('tab-learning').classList.contains('active')) {
+          await loadLearning();
+        }
+      } catch (err) {
+        showToast(`Error guardando enseñanza: ${err.message}`);
+      }
+    }
+
+    function updateLearnFormFields() {
+      const tipo = document.getElementById('learnTipo').value;
+      const isMotivo = tipo === 'motivo_patron';
+      const isIgnore = tipo === 'ignorar_patron';
+      const valText = document.getElementById('learnValorText');
+      document.getElementById('learnMotivo').style.display = isMotivo ? 'inline-block' : 'none';
+      document.getElementById('learnNota').style.display = isMotivo ? 'inline-block' : 'none';
+      valText.style.display = (isMotivo || isIgnore) ? 'none' : 'inline-block';
+      valText.placeholder =
+        tipo === 'pdv_alias'
+          ? 'Código PDV oficial (ej. 44027)'
+          : 'Regla para Gemini (ej. Si dice "no botó colilla" es NO IMPRESO)';
+    }
+
+    async function loadLearning() {
+      try {
+        const q = new URLSearchParams({
+          tipo: document.getElementById('learnFilterTipo').value,
+          zona: document.getElementById('learnFilterZona').value,
+          limit: '300',
+        });
+        const data = await apiFetch(`/api/learning?${q.toString()}`);
+        const s = data.summary || {};
+        const byOr = s.by_origen || {};
+        document.getElementById('learnActive').textContent = String(s.active || 0);
+        document.getElementById('learnTotal').textContent = `Total registradas: ${s.total || 0}`;
+        document.getElementById('learnAuto').textContent = String(byOr.auto || 0);
+        document.getElementById('learnManual').textContent = String(byOr.manual || 0);
+        document.getElementById('learnHits').textContent = String(s.total_hits || 0);
+
+        const tbody = document.getElementById('learningTableBody');
+        const items = data.items || [];
+        if (items.length === 0) {
+          tbody.innerHTML = '<tr><td colspan="9" class="muted">Aún no hay reglas aprendidas.</td></tr>';
+          return;
+        }
+        tbody.innerHTML = items.map((r) => {
+          const emp = r.zona ? (ZONA_MAP[r.zona] || r.zona) : 'Ambas';
+          const originBadge = r.origen === 'manual' ? 'badge-ANULADO' : 'badge-DRY_RUN';
+          const stateBadge = r.activo ? 'badge-ANULADO' : 'badge-RECHAZADO';
+          return (
+            `<tr>` +
+            `<td>${Number(r.id)}</td>` +
+            `<td><code>${escapeHtml(r.tipo)}</code></td>` +
+            `<td><span class="badge ${originBadge}">${escapeHtml(r.origen.toUpperCase())}</span></td>` +
+            `<td>${escapeHtml(emp)}</td>` +
+            `<td>${escapeHtml(r.patron)}</td>` +
+            `<td>${escapeHtml(r.valor_objetivo)}${r.etiqueta ? ` <span class="muted">(${escapeHtml(r.etiqueta)})</span>` : ''}</td>` +
+            `<td>${Number(r.hits || 0)}</td>` +
+            `<td><span class="badge ${stateBadge}">${r.activo ? 'ACTIVA' : 'INACTIVA'}</span></td>` +
+            `<td style="white-space:nowrap;">` +
+            `<button onclick="toggleLearningRule(${Number(r.id)}, ${r.activo ? 'false' : 'true'})">${r.activo ? 'Pausar' : 'Activar'}</button> ` +
+            `<button class="danger" onclick="deleteLearningRule(${Number(r.id)})">Eliminar</button>` +
+            `</td>` +
+            `</tr>`
+          );
+        }).join('');
+      } catch (err) {
+        showToast(`Error cargando aprendizaje: ${err.message}`);
+      }
+    }
+
+    async function submitLearningForm(e) {
+      e.preventDefault();
+      try {
+        const tipo = document.getElementById('learnTipo').value;
+        const zona = document.getElementById('learnZona').value;
+        const patron = document.getElementById('learnPatron').value.trim();
+        const etiqueta = document.getElementById('learnEtiqueta').value.trim();
+        let valor_objetivo = document.getElementById('learnValorText').value.trim();
+        if (tipo === 'motivo_patron') {
+          valor_objetivo = `${document.getElementById('learnMotivo').value}|${document.getElementById('learnNota').value}`;
+        } else if (tipo === 'ignorar_patron') {
+          valor_objetivo = 'IGNORAR';
+        }
+        await apiFetch('/api/learning', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ tipo, zona, patron, valor_objetivo, etiqueta }),
+        });
+        document.getElementById('learnPatron').value = '';
+        document.getElementById('learnValorText').value = '';
+        document.getElementById('learnEtiqueta').value = '';
+        showToast('Regla aprendida guardada');
+        await loadLearning();
+      } catch (err) {
+        showToast(`Error guardando regla: ${err.message}`);
+      }
+    }
+
+    async function toggleLearningRule(id, activo) {
+      try {
+        await apiFetch(`/api/learning/${Number(id)}/toggle`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ activo }),
+        });
+        await loadLearning();
+      } catch (err) {
+        showToast(`Error actualizando regla: ${err.message}`);
+      }
+    }
+
+    async function deleteLearningRule(id) {
+      if (!window.confirm('¿Eliminar esta regla aprendida?')) return;
+      try {
+        await apiFetch(`/api/learning/${Number(id)}`, { method: 'DELETE' });
+        await loadLearning();
+      } catch (err) {
+        showToast(`Error eliminando regla: ${err.message}`);
       }
     }
 

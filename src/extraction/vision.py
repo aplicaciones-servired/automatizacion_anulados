@@ -281,12 +281,15 @@ def extract_batch_with_gemini(
     message_text: str,
     api_key: str,
     model: str = "gemini-4-hydrogen",
+    learning_context: str = "",
 ) -> ExtractedBatch:
     """Usa Gemini API (capa gratuita) vía REST Interactions API con reintentos y modelos de respaldo."""
     jpeg_bytes = prepare_image_jpeg_bytes(image_path)
     b64_img = base64.b64encode(jpeg_bytes).decode("ascii")
 
     prompt = f"{_GEMINI_PROMPT}\n\nTexto del mensaje en WhatsApp:\n{message_text.strip() or '(sin texto adicional)'}"
+    if learning_context and learning_context.strip():
+        prompt = f"{prompt}\n\nMemoria y reglas aprendidas de casos reales previos:\n{learning_context.strip()}"
     headers = {
         "x-goog-api-key": api_key,
         "Content-Type": "application/json",
@@ -339,9 +342,16 @@ def extract_with_gemini(
     message_text: str,
     api_key: str,
     model: str = "gemini-4-hydrogen",
+    learning_context: str = "",
 ) -> ExtractedTicket:
     """Compatibilidad: retorna el primer formulario extraído por Gemini."""
-    batch = extract_batch_with_gemini(image_path, message_text, api_key=api_key, model=model)
+    batch = extract_batch_with_gemini(
+        image_path,
+        message_text,
+        api_key=api_key,
+        model=model,
+        learning_context=learning_context,
+    )
     if not batch.es_anulacion:
         return ExtractedTicket(es_anulacion=False, explicacion=batch.explicacion, motor=batch.motor)
     if batch.formularios:
@@ -425,11 +435,18 @@ def extract_tickets_batch(
     message_text: str,
     gemini_api_key: str = "",
     gemini_model: str = "gemini-4-hydrogen",
+    learning_context: str = "",
 ) -> ExtractedBatch:
     """Extrae 1 o varios formularios usando Gemini (principal) o OCR local (respaldo)."""
     if gemini_api_key:
         try:
-            return extract_batch_with_gemini(image_path, message_text, api_key=gemini_api_key, model=gemini_model)
+            return extract_batch_with_gemini(
+                image_path,
+                message_text,
+                api_key=gemini_api_key,
+                model=gemini_model,
+                learning_context=learning_context,
+            )
         except Exception as exc:
             logger.warning("Fallo lectura con Gemini (%s); intentando OCR local.", exc)
             try:
@@ -447,6 +464,7 @@ def extract_ticket_info(
     message_text: str,
     gemini_api_key: str = "",
     gemini_model: str = "gemini-4-hydrogen",
+    learning_context: str = "",
 ) -> ExtractedTicket:
     """Compatibilidad: retorna un único `ExtractedTicket`."""
     batch = extract_tickets_batch(
@@ -454,6 +472,7 @@ def extract_ticket_info(
         message_text,
         gemini_api_key=gemini_api_key,
         gemini_model=gemini_model,
+        learning_context=learning_context,
     )
     if not batch.es_anulacion:
         return ExtractedTicket(es_anulacion=False, explicacion=batch.explicacion, motor=batch.motor)

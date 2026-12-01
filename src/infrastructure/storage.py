@@ -4,10 +4,23 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import unicodedata
 from contextlib import closing
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
+
+LEARNING_TYPES: tuple[str, ...] = ("pdv_alias", "motivo_patron", "ignorar_patron", "instruccion")
+LEARNING_ORIGINS: tuple[str, ...] = ("auto", "manual")
+_IGNORE_GUARD_KEYWORDS: tuple[str, ...] = ("ANULA", "G1S", "G1M", "NO IMPRIM")
+
+
+def _norm_learning_pattern(text: str, *, keep_case: bool = False) -> str:
+    """Normaliza patrones de aprendizaje quitando tildes y espacios duplicados."""
+    nfd = unicodedata.normalize("NFD", text or "")
+    stripped = "".join(ch for ch in nfd if unicodedata.category(ch) != "Mn")
+    collapsed = " ".join(stripped.split())
+    return collapsed if keep_case else collapsed.upper()
 
 
 class AuditStorage:
@@ -51,6 +64,27 @@ class AuditStorage:
             )
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_ticket_estado ON solicitudes (zona, serie, numero, estado)"
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS aprendizaje (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    tipo TEXT NOT NULL,
+                    origen TEXT NOT NULL DEFAULT 'auto',
+                    zona TEXT NOT NULL DEFAULT '',
+                    patron TEXT NOT NULL,
+                    valor_objetivo TEXT NOT NULL,
+                    etiqueta TEXT NOT NULL DEFAULT '',
+                    solicitud_id INTEGER,
+                    hits INTEGER NOT NULL DEFAULT 0,
+                    activo INTEGER NOT NULL DEFAULT 1
+                )
+                """
+            )
+            conn.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS idx_aprendizaje_unique ON aprendizaje (tipo, zona, patron)"
             )
 
     def is_message_processed(self, wa_message_id: str) -> bool:
@@ -303,3 +337,289 @@ class AuditStorage:
                 (int(record_id),),
             ).fetchone()
             return self._row_to_dict(row) if row else None
+
+    @staticmethod
+    def _normalize_learning_target(tipo: str, valor_objetivo: str) -> str:
+        raw = str(valor_objetivo or "").strip()
+        if tipo == "motivo_patron" and raw.startswith("{"):
+            try:
+                parsed = json.loads(raw)
+                motivo = str(parsed.get("motivo") or "").strip().upper()
+                nota = str(parsed.get("nota") or "").strip()
+                if motivo:
+                    return f"{motivo}|{nota}"
+            except Exception:
+                pass
+        return raw
+
+    def upsert_learning(
+        self,
+        *,
+        tipo: str,
+        origen: str,
+        zona: str = "",
+        patron: str,
+        valor_objetivo: str,
+        etiqueta: str = "",
+        solicitud_id: int | None = None,
+    ) -> dict[str, Any]:
+        """Crea o actualiza una regla aprendida; protege reglas manuales frente a autoaprendizaje."""
+        tipo_clean = (tipo or "").strip()
+        if tipo_clean not in LEARNING_TYPES:
+            raise ValueError(f"Tipo de aprendizaje inválido: {tipo_clean}")
+        origen_clean = (origen or "auto").strip().lower()
+        if origen_clean not in LEARNING_ORIGINS:
+            raise ValueError(f"Origen inválido: {origen_clean}")
+
+        zona_clean = (zona or "").strip()
+        patron_norm = _norm_learning_pattern(patron, keep_case=(tipo_clean == "instruccion"))
+        if not patron_norm:
+            raise ValueError("El patrón de aprendizaje no puede estar vacío.")
+
+        valor_clean = self._normalize_learning_target(tipo_clean, valor_objetivo)
+        if not valor_clean and tipo_clean != "ignorar_patron":
+            raise ValueError("El valor objetivo no puede estar vacío.")
+
+        etiqueta_clean = str(etiqueta or "").strip()
+        now_iso = datetime.now().isoformat(timespec="seconds")
+
+        with closing(self._connect()) as conn, conn:
+            existing = conn.execute(
+                """
+                SELECT * FROM aprendizaje
+                WHERE tipo = ? AND zona = ? AND patron = ?
+                LIMIT 1
+                """,
+                (tipo_clean, zona_clean, patron_norm),
+            ).fetchone()
+
+            if existing:
+                if str(existing["origen"]) == "manual" and origen_clean == "auto":
+                    return dict(existing)
+                conn.execute(
+                    """
+                    UPDATE aprendizaje
+                    SET origen = ?,
+                        valor_objetivo = ?,
+                        etiqueta = ?,
+                        solicitud_id = COALESCE(?, solicitud_id),
+                        updated_at = ?,
+                        activo = 1
+                    WHERE id = ?
+                    """,
+                    (
+                        origen_clean,
+                        valor_clean,
+                        etiqueta_clean,
+                        solicitud_id,
+                        now_iso,
+                        int(existing["id"]),
+                    ),
+                )
+                row = conn.execute(
+                    "SELECT * FROM aprendizaje WHERE id = ?",
+                    (int(existing["id"]),),
+                ).fetchone()
+                return dict(row)
+
+            cur = conn.execute(
+                """
+                INSERT INTO aprendizaje (
+                    created_at, updated_at, tipo, origen, zona, patron,
+                    valor_objetivo, etiqueta, solicitud_id, hits, activo
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 1)
+                """,
+                (
+                    now_iso,
+                    now_iso,
+                    tipo_clean,
+                    origen_clean,
+                    zona_clean,
+                    patron_norm,
+                    valor_clean,
+                    etiqueta_clean,
+                    solicitud_id,
+                ),
+            )
+            row = conn.execute(
+                "SELECT * FROM aprendizaje WHERE id = ?",
+                (int(cur.lastrowid),),
+            ).fetchone()
+            return dict(row)
+
+    def list_learning(
+        self,
+        *,
+        tipo: str = "",
+        zona: str = "",
+        only_active: bool = False,
+        limit: int = 200,
+    ) -> list[dict[str, Any]]:
+        """Lista reglas aprendidas ordenadas por prioridad manual, uso e ID."""
+        clauses: list[str] = []
+        params: list[Any] = []
+        if (tipo or "").strip():
+            clauses.append("tipo = ?")
+            params.append(tipo.strip())
+        if (zona or "").strip():
+            clauses.append("(zona = ? OR zona = '')")
+            params.append(zona.strip())
+        if only_active:
+            clauses.append("activo = 1")
+
+        where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        safe_limit = max(1, min(int(limit or 200), 1000))
+        with closing(self._connect()) as conn:
+            rows = conn.execute(
+                f"""
+                SELECT * FROM aprendizaje
+                {where_sql}
+                ORDER BY (origen = 'manual') DESC, activo DESC, hits DESC, id DESC
+                LIMIT ?
+                """,
+                [*params, safe_limit],
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_learning_summary(self) -> dict[str, Any]:
+        """Retorna métricas resumen de reglas aprendidas."""
+        with closing(self._connect()) as conn:
+            row = conn.execute(
+                """
+                SELECT COUNT(*) AS total,
+                       SUM(CASE WHEN activo = 1 THEN 1 ELSE 0 END) AS active,
+                       COALESCE(SUM(hits), 0) AS total_hits
+                FROM aprendizaje
+                """
+            ).fetchone()
+            by_tipo: dict[str, int] = {}
+            for r in conn.execute("SELECT tipo, COUNT(*) AS cnt FROM aprendizaje GROUP BY tipo"):
+                by_tipo[str(r["tipo"])] = int(r["cnt"] or 0)
+            by_origen: dict[str, int] = {}
+            for r in conn.execute("SELECT origen, COUNT(*) AS cnt FROM aprendizaje GROUP BY origen"):
+                by_origen[str(r["origen"])] = int(r["cnt"] or 0)
+            return {
+                "total": int(row["total"] or 0) if row else 0,
+                "active": int(row["active"] or 0) if row else 0,
+                "total_hits": int(row["total_hits"] or 0) if row else 0,
+                "by_tipo": by_tipo,
+                "by_origen": by_origen,
+            }
+
+    def toggle_learning(self, rule_id: int, activo: bool) -> bool:
+        now_iso = datetime.now().isoformat(timespec="seconds")
+        with closing(self._connect()) as conn, conn:
+            cur = conn.execute(
+                "UPDATE aprendizaje SET activo = ?, updated_at = ? WHERE id = ?",
+                (1 if activo else 0, now_iso, int(rule_id)),
+            )
+            return cur.rowcount > 0
+
+    def delete_learning(self, rule_id: int) -> bool:
+        with closing(self._connect()) as conn, conn:
+            cur = conn.execute("DELETE FROM aprendizaje WHERE id = ?", (int(rule_id),))
+            return cur.rowcount > 0
+
+    def increment_learning_hit(self, rule_id: int) -> None:
+        now_iso = datetime.now().isoformat(timespec="seconds")
+        with closing(self._connect()) as conn, conn:
+            conn.execute(
+                "UPDATE aprendizaje SET hits = hits + 1, updated_at = ? WHERE id = ?",
+                (now_iso, int(rule_id)),
+            )
+
+    def _active_rules_for(self, tipo: str, zona: str) -> list[dict[str, Any]]:
+        zona_clean = (zona or "").strip()
+        with closing(self._connect()) as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM aprendizaje
+                WHERE tipo = ? AND activo = 1 AND (zona = ? OR zona = '')
+                ORDER BY (zona = ?) DESC, (origen = 'manual') DESC, length(patron) DESC, hits DESC, id DESC
+                """,
+                (tipo, zona_clean, zona_clean),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def find_pdv_alias(self, raw_text: str, zona: str) -> dict[str, Any] | None:
+        norm_text = _norm_learning_pattern(raw_text)
+        if len(norm_text) < 2:
+            return None
+        candidates = self._active_rules_for("pdv_alias", zona)
+        for item in candidates:
+            if item["patron"] == norm_text:
+                self.increment_learning_hit(int(item["id"]))
+                return item
+        for item in candidates:
+            pat = str(item["patron"])
+            if len(pat) >= 4 and pat in norm_text:
+                self.increment_learning_hit(int(item["id"]))
+                return item
+        return None
+
+    def find_ignore_pattern(self, texto_mensaje: str, zona: str) -> dict[str, Any] | None:
+        norm_text = _norm_learning_pattern(texto_mensaje)
+        if not norm_text:
+            return None
+        if any(kw in norm_text for kw in _IGNORE_GUARD_KEYWORDS):
+            return None
+        for item in self._active_rules_for("ignorar_patron", zona):
+            pat = str(item["patron"])
+            if len(pat) >= 4 and pat in norm_text:
+                self.increment_learning_hit(int(item["id"]))
+                return item
+        return None
+
+    def find_motivo_pattern(self, texto_mensaje: str, zona: str) -> dict[str, Any] | None:
+        norm_text = _norm_learning_pattern(texto_mensaje)
+        if not norm_text:
+            return None
+        candidates = self._active_rules_for("motivo_patron", zona)
+        matched = next((i for i in candidates if i["patron"] == norm_text), None)
+        if matched is None:
+            matched = next(
+                (i for i in candidates if len(str(i["patron"])) >= 4 and str(i["patron"]) in norm_text),
+                None,
+            )
+        if matched is None:
+            return None
+        raw_val = str(matched["valor_objetivo"] or "")
+        motivo, _, nota = raw_val.partition("|")
+        self.increment_learning_hit(int(matched["id"]))
+        return {**matched, "motivo": motivo.strip(), "nota": nota.strip()}
+
+    def build_gemini_learning_context(self, zona: str, max_items: int = 18) -> str:
+        """Construye bloque breve de contexto con lo aprendido para enriquecer el prompt de Gemini."""
+        zona_clean = (zona or "").strip()
+        with closing(self._connect()) as conn:
+            rows = conn.execute(
+                """
+                SELECT tipo, origen, patron, valor_objetivo, etiqueta
+                FROM aprendizaje
+                WHERE activo = 1 AND (zona = ? OR zona = '')
+                ORDER BY (origen = 'manual') DESC, (tipo = 'instruccion') DESC, hits DESC, id DESC
+                LIMIT ?
+                """,
+                (zona_clean, max(1, int(max_items))),
+            ).fetchall()
+
+        if not rows:
+            return ""
+
+        lines: list[str] = []
+        for r in rows:
+            tipo = str(r["tipo"])
+            patron = str(r["patron"])
+            val = str(r["valor_objetivo"])
+            etiqueta = str(r["etiqueta"] or "").strip()
+            if tipo == "instruccion":
+                lines.append(f"- Regla aprendida ({patron}): {val}")
+            elif tipo == "motivo_patron":
+                motivo, _, nota = val.partition("|")
+                lines.append(f"- Si el mensaje/foto dice '{patron}' -> motivo='{motivo}', nota='{nota}'.")
+            elif tipo == "pdv_alias":
+                label = f"{val} ({etiqueta})" if etiqueta else val
+                lines.append(f"- El punto escrito como '{patron}' corresponde al punto oficial {label}.")
+            elif tipo == "ignorar_patron":
+                lines.append(f"- Mensajes con '{patron}' (sin solicitud de anulacion) deben marcarse es_anulacion=false.")
+        return "\n".join(lines)

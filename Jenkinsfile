@@ -67,12 +67,7 @@ pipeline {
 
         stage('Desplegar servicio') {
             steps {
-                sh '''
-                    set -e
-                    docker compose down --remove-orphans || true
-                    docker network rm bot-anulados_default 2>/dev/null || true
-                    docker compose up -d --remove-orphans
-                '''
+                sh 'docker compose up -d --remove-orphans'
             }
         }
 
