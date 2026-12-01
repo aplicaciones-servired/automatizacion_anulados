@@ -12,7 +12,7 @@ from typing import Any
 
 LEARNING_TYPES: tuple[str, ...] = ("pdv_alias", "motivo_patron", "ignorar_patron", "instruccion")
 LEARNING_ORIGINS: tuple[str, ...] = ("auto", "manual")
-_IGNORE_GUARD_KEYWORDS: tuple[str, ...] = ("ANULA", "G1S", "G1M", "MYS", "QUINCENAZO", "DOMINGUERO", "NO IMPRIM")
+_IGNORE_GUARD_KEYWORDS: tuple[str, ...] = ("ANULA", "G1S", "G1M", "QUINCENAZO", "DOMINGUERO", "NO IMPRIM")
 
 
 def _norm_learning_pattern(text: str, *, keep_case: bool = False) -> str:

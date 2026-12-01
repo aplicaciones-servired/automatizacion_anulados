@@ -30,7 +30,7 @@ _ITEM_SCHEMA = {
     "properties": {
         "serie": {
             "type": "string",
-            "description": "Prefijo de serie del formulario: G1S, G1M, MYS, 100 o 200. Si no es legible, cadena vacia.",
+            "description": "Prefijo de serie del formulario: G1S, G1M, 100 o 200. NUNCA uses MYS (Frm:MYS... es el consecutivo). Si no es legible, cadena vacia.",
         },
         "numero": {
             "type": "string",
@@ -126,13 +126,14 @@ Analiza cuidadosamente la imagen adjunta y el texto del mensaje enviado en el gr
 
 Reglas de lectura de la foto:
 0. Primero determina `es_anulacion`:
-   - Si la foto/mensaje corresponde a **devolucion de loterias fisicas** (billetes o fracciones), recibos de giros/recargas, memes, stickers, saludos o algo que NO es anular formularios de chance, Quincenazo (`QZO`), Dominguero (`4DM`) o Baloto (`G1S`/`G1M`/`MYS`/`100`/`200`), responde `es_anulacion = false` y `formularios = []`.
+   - Si la foto/mensaje corresponde a **devolucion de loterias fisicas** (billetes o fracciones), recibos de giros/recargas, memes, stickers, saludos o algo que NO es anular formularios de chance, Quincenazo (`QZO`), Dominguero (`4DM`) o Baloto (`G1S`/`G1M`/`100`/`200`), responde `es_anulacion = false` y `formularios = []`.
 1. Busca los codigos de formulario en la foto:
-   - En colillas impresas de chance/Baloto: despues de `ID:` (chance, ej. `ID: G1M0005454690`, `ID: G1S0004995795`), despues de `SER:` (Baloto, ej. `SER: G1M0005519675`), o despues de `Frm:` en Quincenazos (`QZO`) y Domingueros (`4DM`), ej. `Frm:MYS0054126942` o `Frm:MYS0070743536` (`serie = "MYS"`, `numero` = los 10 digitos siguientes).
-   - NO confundas `ID.TRA:`, `COD.SEG:`, `Id:1000633507833`, `Id:15A3630C242D`, `V:<cedula>`, `Ag:<pdv>`, `C:76364` ni `TER:` con el codigo del formulario (`serie` + `numero`). En tiquetes de Quincenazo/Dominguero `V:` es la cedula del vendedor (`cedula_foto`).
-   - En notas manuscritas (`NO IMPRESO`): la asesora escribe `Id: G1S-0004957196`, `G1M-0005309967`, `MYS-0054126942`, etc. En letra manuscrita `G` puede parecer `6` y `1` puede parecer trazado inclinado o `I`; los prefijos validos de `serie` son UNICAMENTE `G1S`, `G1M`, `MYS`, `100` o `200` seguidos de 10 digitos.
-   - **MULTIPLES FORMULARIOS EN UNA FOTO**: Si en la misma foto hay varios formularios (por ejemplo 2, 4, 6 o mas colillas acomodadas en cuadricula o fila, como lotes de Quincenazos o Domingueros, incluso con "ANULADO" rayado encima), devuelve **un objeto en `formularios` por cada colilla visible**, asignando a cada uno su `serie`, `numero`, `valor_foto` individual (ej. `Tot$4000`/`QZO 4000` -> `4000`, `Tot$2000`/`4DM 2000` -> `2000`, `5.000 c/u` -> `5000`), `cedula_foto`, `motivo`, `nota` y `observaciones`. Si en algun tiquete particular el rayado tapa un digito de `Frm:` o el precio, pon `confianza` menor a 0.50 SOLO en ese tiquete y lee con normalidad los demas tiquetes nítidos.
-2. Lee con total precision el **precio/valor** (`TOTAL $9,000` -> `9000`, `Tot$4000` / `QZO 4000` -> `4000`, `Tot$2000` / `4DM 2000` -> `2000`, `Total$1,680` -> `1680`, `valor: $ 2380` -> `2380`, `Valor: 5.000 c/u` -> `5000`) y la cedula (`V:1002987941`, `V:1032386540`, `1.059.238.467`, `CC 1243138673`, etc.), ya que el sistema validara que serie y precio coincidan exactamente antes de anular.
+   - En colillas termicas tradicionales de chance/Baloto: despues de `ID:` (chance, ej. `ID: G1M0005454690`, `ID: G1S0004995795`) o despues de `SER:` (Baloto, ej. `SER: G1M0005519675`).
+   - En tiquetes de terminal movil / Quincenazo (`QZO`) / Dominguero (`4DM`) / chance serie `100` o `200`: la serie real del formulario es el **`Id:` numerico de 13 digitos** ubicado justo debajo de `V:<cedula>`, el cual empieza por **`100`** o **`200`** (ej. `Id:2000238463620` -> `serie = "200"`, `numero = "0238463620"`; `Id:1000633507833` -> `serie = "100"`, `numero = "0633507833"`; `Id:1000809743506` -> `serie = "100"`, `numero = "0809743506"`).
+   - **CRITICO — NUNCA devuelvas `MYS`**: `Frm:MYS...` (ej. `Frm:MYS0035618508`, `Frm:MYS0054126942`, `Frm:MYS0070743536`) es unicamente el **consecutivo**, NO la serie del formulario. Tampoco confundas el segundo `Id:` hexadecimal despues de `F.Sor:` (ej. `Id:84512A42B6C8`, `Id:15A3630C242D`), ni `ID.TRA:`, `COD.SEG:`, `V:<cedula>`, `Ag:<pdv>`, `C:76892` ni `Ter:`. En tiquetes moviles `V:` es la cedula del vendedor (`cedula_foto`).
+   - En notas manuscritas (`NO IMPRESO`): la asesora escribe `Id: G1S-0004957196`, `G1M-0005309967`, `2000238463620`, `1000633507833`, etc. En letra manuscrita `G` puede parecer `6` y `1` puede parecer trazado inclinado o `I`; los prefijos validos de `serie` son UNICAMENTE `G1S`, `G1M`, `100` o `200` seguidos de 10 digitos.
+   - **MULTIPLES FORMULARIOS EN UNA FOTO**: Si en la misma foto hay varios formularios (por ejemplo 2, 4, 6 o mas colillas acomodadas en cuadricula o fila, como lotes de Quincenazos o Domingueros, incluso con "ANULADO" rayado encima), devuelve **un objeto en `formularios` por cada colilla visible**, leyendo el `Id:100...` / `Id:200...` / `ID:` de cada una, su `valor_foto` individual (ej. `Tot$4000`/`QZO 4000` -> `4000`, `Tot$2000`/`4DM 2000` -> `2000`, `valor 2400` -> `2400`, `5.000 c/u` -> `5000`), `cedula_foto`, `motivo`, `nota` y `observaciones`. Si en algun tiquete particular el rayado tapa un digito del `Id:` o el precio, pon `confianza` menor a 0.50 SOLO en ese tiquete y lee con normalidad los demas tiquetes nítidos.
+2. Lee con total precision el **precio/valor** (`TOTAL $9,000` -> `9000`, `Tot$4000` / `QZO 4000` -> `4000`, `Tot$2000` / `4DM 2000` -> `2000`, `valor 2400` -> `2400`, `Total$1,680` -> `1680`, `valor: $ 2380` -> `2380`, `Valor: 5.000 c/u` -> `5000`) y la cedula (`V:700534187`, `V:1002987941`, `V:1032386540`, `1.059.238.467`, `CC 1243138673`, etc.), ya que el sistema validara que serie y precio coincidan exactamente antes de anular.
 3. Clasifica `motivo` y `nota` combinando la foto y el texto del mensaje:
    - Si dice `No imprimio` (escrito a mano en papel en blanco con los datos escritos o por mensaje):
      motivo = `NO IMPRESO`, nota = `No imprimio la serie` (NO uses `EN BLANCO` cuando dice `No imprimio`).
@@ -161,8 +162,6 @@ _SERIE_ALIASES = {
     "61S": "G1S",
     "GIS": "G1S",
     "6IS": "G1S",
-    "MY5": "MYS",
-    "MVS": "MYS",
 }
 
 
@@ -408,7 +407,7 @@ def extract_with_local_ocr(image_path: Path, message_text: str) -> ExtractedTick
 
     serie = None
     numero = None
-    match = re.search(r"(G1S|G1M|MYS|100|200)\s*-?\s*([0-9]{5,10})", combined.upper())
+    match = re.search(r"(G1S|G1M|100|200)\s*-?\s*([0-9]{5,10})", combined.upper())
     if match:
         serie = match.group(1)
         numero = normalize_numero(match.group(2))
