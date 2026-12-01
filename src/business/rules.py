@@ -210,19 +210,6 @@ def validate_ticket_for_annulment(
                 ).replace(",", "."),
             )
 
-    if extracted.cedula_foto and lookup.documento:
-        ced_foto = "".join(ch for ch in extracted.cedula_foto if ch.isdigit())
-        ced_db = "".join(ch for ch in lookup.documento if ch.isdigit())
-        if len(ced_foto) >= 6 and len(ced_db) >= 6 and ced_foto[:6] != ced_db[:6]:
-            return ValidationResult(
-                ok=False,
-                status_on_fail="REVISION_MANUAL",
-                reason=(
-                    f"La cédula visible en la foto ({ced_foto[:6]}...) no coincide con la del colocador "
-                    f"en el sistema ({ced_db[:6]}...)."
-                ),
-            )
-
     current_time = now.replace(tzinfo=None) if now else _now_bogota()
     dia_cierre = lookup.modal_fields.get("dia_cierre")
     cierre_dt = parse_cierre_datetime(lookup.fecha_sorteo, lookup.hora_final, dia_cierre=dia_cierre, ref_dt=current_time)

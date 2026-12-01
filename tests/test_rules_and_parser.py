@@ -337,7 +337,7 @@ class RulesTests(unittest.TestCase):
         res_yes = validate_ticket_for_annulment(extracted, _open_lookup(valor=2000.0, exento="1"), now=self.before_close)
         self.assertTrue(res_yes.ok)
 
-    def test_cross_check_mismatch_flags_manual_review(self) -> None:
+    def test_cedula_mismatch_does_not_block_annulment(self) -> None:
         extracted = ExtractedTicket(
             serie="G1M",
             numero="0005454999",
@@ -348,8 +348,7 @@ class RulesTests(unittest.TestCase):
             confianza=0.92,
         )
         res = validate_ticket_for_annulment(extracted, _open_lookup(valor=2380.0), now=self.before_close)
-        self.assertFalse(res.ok)
-        self.assertEqual(res.status_on_fail, "REVISION_MANUAL")
+        self.assertTrue(res.ok)
 
     def test_expired_cutoff_rejected(self) -> None:
         extracted = ExtractedTicket(

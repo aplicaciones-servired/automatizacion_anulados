@@ -132,7 +132,7 @@ Para que el bot procese la anulación en el primer intento:
 | **`ANULADO`** | Sí (citando la foto) | No | ✅ `*ANULADO*` con ID/Código generado, Empresa, Formulario, Valor, Motivo, Causal y Observación. |
 | **`DRY_RUN`** | Solo si `WA_REPLY_IN_DRY_RUN=true` | No | 🧪 `*SIMULACIÓN (DRY_RUN) — LISTO PARA ANULAR*` (no inserta en BD). |
 | **`REVISION_MANUAL`** (precio no coincide) | Sí (citando la foto) | Sí | ⚠️ `*PRECIO NO COINCIDE*` indicando el valor leído en la foto para que lo verifiquen y vuelvan a enviarlo. **No revela el precio del sistema.** |
-| **`REVISION_MANUAL`** (otros casos) | Sí (citando la foto) | Sí | ⚠️ `*REQUIERE REVISIÓN MANUAL*` (baja confianza/foto borrosa, serie o cédula no coinciden, falta precio). |
+| **`REVISION_MANUAL`** (otros casos) | Sí (citando la foto) | Sí | ⚠️ `*REQUIERE REVISIÓN MANUAL*` (baja confianza/foto borrosa, serie no coincide, falta precio). |
 | **`RECHAZADO`** | Sí (citando la foto) | Sí | ❌ `*NO SE PUDO ANULAR*` (fuera de hora de cierre, serie de otra zona, `BIEN IMPRESO < $6.000` sin exención, formulario inexistente o vencido). |
 | **`DUPLICADO`** | **No (silencioso)** | **No** | El formulario ya estaba anulado en el sistema o en SQLite. Se registra únicamente en `logs/bot.log` y SQLite. |
 | **`IGNORADO`** | **No (silencioso)** | **No** | No corresponde a una anulación (ej. devolución de lotería o imagen ajena). |
@@ -312,7 +312,7 @@ automatizacion_anulados/
 | [src/core/models.py](file:///d:/proyectos_new/automatizacion_anulados/src/core/models.py) | Core (`Pydantic`) | Define constantes (`ZONA_NAMES`, `ZONA_POR_SERIE`, `EXEMPT_LOTTERY_CODES`, `VALID_MOTIVOS`, `VALID_NOTAS`) y esquemas `ExtractedTicket`, `ExtractedBatch`, `LookupResult`, `ValidationResult`, `ProcessOutcome`. |
 | [src/extraction/vision.py](file:///d:/proyectos_new/automatizacion_anulados/src/extraction/vision.py) | Extracción (`Gemini REST`) | Preprocesa la imagen con Pillow (`exif_transpose`, JPEG), fuerza salida JSON estructurada (`_EXTRACTION_SCHEMA`) y realiza failover automático entre modelos Gemini ante errores transitorios. |
 | [src/business/puntos_venta.py](file:///d:/proyectos_new/automatizacion_anulados/src/business/puntos_venta.py) | Negocio (`Catálogo CSV`) | Carga [catalogos/puntos_venta.csv](file:///d:/proyectos_new/automatizacion_anulados/catalogos/puntos_venta.csv) y resuelve coincidencias por nombre/número para normalizar el campo `Observaciones`. |
-| [src/business/rules.py](file:///d:/proyectos_new/automatizacion_anulados/src/business/rules.py) | Negocio (`Reglas`) | Implementa todas las validaciones estrictas previas a anular (confianza, serie vs zona, cierre de lotería, precio, cédula, mínimos). |
+| [src/business/rules.py](file:///d:/proyectos_new/automatizacion_anulados/src/business/rules.py) | Negocio (`Reglas`) | Implementa todas las validaciones estrictas previas a anular (confianza, serie vs zona, cierre de lotería, precio, mínimos). |
 | [src/business/processor.py](file:///d:/proyectos_new/automatizacion_anulados/src/business/processor.py) | Negocio (`Orquestador`) | Coordina extracción → inferencias por texto → lookup → validación → registro → persistencia SQLite → formateo de respuestas y alertas (`AnnulmentProcessor`). |
 | [src/infrastructure/db_backend.py](file:///d:/proyectos_new/automatizacion_anulados/src/infrastructure/db_backend.py) | Infraestructura (`oracledb` + `pymysql`) | Ejecuta `DirectAnuladosDBClient`: inicializa Oracle Client en modo *thick*, consulta el formulario en `BDMM028`, verifica duplicados e inserta en MySQL `GAMBLE` + historial. |
 | [src/infrastructure/control_anulados.py](file:///d:/proyectos_new/automatizacion_anulados/src/infrastructure/control_anulados.py) | Infraestructura (`requests`) | Cliente HTTP alternativo (`ControlAnuladosClient`) contra el aplicativo web PHP cuando `BACKEND_MODE=web`. |
@@ -349,7 +349,7 @@ automatizacion_anulados/
    - Que no aparezca ya anulado en MySQL (`DUPLICADO` → silencioso en WhatsApp).
    - Horario de cierre evaluado en zona horaria `America/Bogota` con `fecha_sorteo`, `hora_final` y `dia_cierre`.
    - Coincidencia exacta de precio foto/texto vs `TOTALPAGADO` en Oracle (si falla, responde `⚠️ PRECIO NO COINCIDE` sin mostrar el precio del sistema).
-   - Verificación parcial de cédula del vendedor si es visible en la foto.
+   - La cédula visible en la foto no se compara con la registrada en el sistema.
    - Regla de valor mínimo: `BIEN IMPRESO` exige valor `>= $6.000` salvo productos exentos (`306`, `308`, `DOMINGUERO`, `QUINCENAZO`); `PROMOCIONAL` solo aplica a exentos.
 
 6. **Registro transaccional en MySQL `GAMBLE` y auditoría ([src/infrastructure/db_backend.py](file:///d:/proyectos_new/automatizacion_anulados/src/infrastructure/db_backend.py), [src/infrastructure/storage.py](file:///d:/proyectos_new/automatizacion_anulados/src/infrastructure/storage.py))**
