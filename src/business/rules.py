@@ -5,6 +5,8 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
+from src.core.config import split_wa_phones
+
 from src.core.models import (
     EXEMPT_LOTTERY_CODES,
     ExtractedTicket,
@@ -262,24 +264,34 @@ def is_primary_alert_schedule(now: datetime | None = None) -> bool:
     return (8 * 60 <= minutes < 12 * 60) or (14 * 60 <= minutes < 18 * 60)
 
 
+def resolve_alert_phones(
+    zona: str,
+    phones: dict[str, str],
+    now: datetime | None = None,
+) -> tuple[list[str], str]:
+    """Resuelve los números de WhatsApp de alerta según horario (principal vs fuera de horario/domingo por zona)."""
+    primary_list = split_wa_phones(phones.get("primary"))
+    off_39628_list = split_wa_phones(phones.get("offhours_39628"))
+    off_39627_list = split_wa_phones(phones.get("offhours_39627"))
+    zona_clean = (zona or "").strip()
+
+    if is_primary_alert_schedule(now) and primary_list:
+        return (primary_list, "Horario principal (L-S 8am-12pm / 2pm-6pm)")
+
+    if zona_clean == "39628" and off_39628_list:
+        return (off_39628_list, "Fuera de horario / Domingo -> Jamundí (39628)")
+    if zona_clean == "39627" and off_39627_list:
+        return (off_39627_list, "Fuera de horario / Domingo -> Yumbo (39627)")
+
+    fallback = primary_list or off_39628_list or off_39627_list
+    return (fallback, "Respaldo disponible")
+
+
 def resolve_alert_phone(
     zona: str,
     phones: dict[str, str],
     now: datetime | None = None,
 ) -> tuple[str, str]:
-    """Resuelve el WhatsApp de alerta según horario (principal vs fuera de horario/domingo por zona)."""
-    primary = (phones.get("primary") or "").strip()
-    off_39628 = (phones.get("offhours_39628") or "").strip()
-    off_39627 = (phones.get("offhours_39627") or "").strip()
-    zona_clean = (zona or "").strip()
-
-    if is_primary_alert_schedule(now) and primary:
-        return (primary, "Horario principal (L-S 8am-12pm / 2pm-6pm)")
-
-    if zona_clean == "39628" and off_39628:
-        return (off_39628, "Fuera de horario / Domingo -> Jamundí (39628)")
-    if zona_clean == "39627" and off_39627:
-        return (off_39627, "Fuera de horario / Domingo -> Yumbo (39627)")
-
-    fallback = primary or off_39628 or off_39627
-    return (fallback, "Respaldo disponible")
+    """Resuelve el destinatario principal (o cadena separada por coma) según horario y zona."""
+    resolved, route = resolve_alert_phones(zona, phones, now=now)
+    return (",".join(resolved), route)

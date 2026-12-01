@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import unicodedata
 from contextlib import closing
@@ -10,7 +11,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from src.core.config import normalize_wa_phone
+from src.core.config import normalize_wa_phone, normalize_wa_phone_list
 
 LEARNING_TYPES: tuple[str, ...] = ("pdv_alias", "motivo_patron", "ignorar_patron", "instruccion")
 LEARNING_ORIGINS: tuple[str, ...] = ("auto", "manual")
@@ -669,7 +670,7 @@ class AuditStorage:
         self,
         *,
         default_primary: str = "",
-        default_39628: str = "573166166514",
+        default_39628: str = "573166166514,573102422669",
         default_39627: str = "573188095393",
     ) -> dict[str, str]:
         """Obtiene los números de alerta WhatsApp efectivos (BD con respaldo en .env/defaults)."""
@@ -677,9 +678,9 @@ class AuditStorage:
         raw_39628 = self.get_setting("wa_alert_phone_offhours_39628", default_39628)
         raw_39627 = self.get_setting("wa_alert_phone_offhours_39627", default_39627)
         return {
-            "primary": normalize_wa_phone(raw_primary) or normalize_wa_phone(default_primary),
-            "offhours_39628": normalize_wa_phone(raw_39628) or normalize_wa_phone(default_39628),
-            "offhours_39627": normalize_wa_phone(raw_39627) or normalize_wa_phone(default_39627),
+            "primary": normalize_wa_phone_list(raw_primary) or normalize_wa_phone_list(default_primary),
+            "offhours_39628": normalize_wa_phone_list(raw_39628) or normalize_wa_phone_list(default_39628),
+            "offhours_39627": normalize_wa_phone_list(raw_39627) or normalize_wa_phone_list(default_39627),
         }
 
     def save_alert_phones(
@@ -689,7 +690,7 @@ class AuditStorage:
         offhours_39628: str,
         offhours_39627: str,
     ) -> dict[str, str]:
-        """Valida, normaliza y persiste los 3 números de alerta en SQLite."""
+        """Valida, normaliza y persiste los números de alerta en SQLite (soporta varios separados por coma)."""
         values = {
             "wa_alert_phone_primary": (primary or "").strip(),
             "wa_alert_phone_offhours_39628": (offhours_39628 or "").strip(),
@@ -700,13 +701,24 @@ class AuditStorage:
             if raw == "":
                 normalized[db_key] = ""
                 continue
-            phone = normalize_wa_phone(raw)
-            if not phone:
-                raise ValueError(f"Número de WhatsApp inválido: '{raw}'. Use 10 dígitos (ej. 3166166514) o con prefijo 57.")
-            normalized[db_key] = phone
+            parsed: list[str] = []
+            seen: set[str] = set()
+            for part in re.split(r"[,;\r\n]+", raw):
+                token = part.strip()
+                if not token:
+                    continue
+                phone = normalize_wa_phone(token)
+                if not phone:
+                    raise ValueError(
+                        f"Número de WhatsApp inválido: '{token}'. Use 10 dígitos (ej. 3166166514) o con prefijo 57."
+                    )
+                if phone not in seen:
+                    seen.add(phone)
+                    parsed.append(phone)
+            normalized[db_key] = ",".join(parsed)
 
-        for db_key, phone in normalized.items():
-            self.set_setting(db_key, phone)
+        for db_key, phone_csv in normalized.items():
+            self.set_setting(db_key, phone_csv)
 
         return {
             "primary": normalized["wa_alert_phone_primary"],

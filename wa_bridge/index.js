@@ -404,12 +404,23 @@ async function main() {
       }
     }
 
-    const targetAlertPhone = result.alert_phone || config.wa_alert_phone;
-    if (result.alert_text && targetAlertPhone && activeClient) {
-      const cleanPhone = String(targetAlertPhone).replace(/\D/g, '');
-      if (cleanPhone) {
+    const rawTargets =
+      Array.isArray(result.alert_phones) && result.alert_phones.length > 0
+        ? result.alert_phones
+        : String(result.alert_phone || config.wa_alert_phone || '').split(/[,;\r\n]+/);
+    const targetPhones = [];
+    const seenAlertPhones = new Set();
+    for (const rawPhone of rawTargets) {
+      const cleanPhone = String(rawPhone || '').replace(/\D/g, '');
+      if (cleanPhone && !seenAlertPhones.has(cleanPhone)) {
+        seenAlertPhones.add(cleanPhone);
+        targetPhones.push(cleanPhone);
+      }
+    }
+    if (result.alert_text && targetPhones.length > 0 && activeClient) {
+      const routeInfo = result.alert_route ? ` (${result.alert_route})` : '';
+      for (const cleanPhone of targetPhones) {
         const alertJid = `${cleanPhone}@c.us`;
-        const routeInfo = result.alert_route ? ` (${result.alert_route})` : '';
         try {
           await activeClient.sendMessage(alertJid, result.alert_text);
           logInfo(`Alerta privada enviada a ${cleanPhone}${routeInfo} para msg=${waMessageId}.`);

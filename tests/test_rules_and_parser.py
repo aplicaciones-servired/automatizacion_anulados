@@ -1573,11 +1573,11 @@ class QuincenazoDomingueroAndSerie100200Tests(unittest.TestCase):
 
 class AlertScheduleAndConfigTests(unittest.TestCase):
     def test_primary_schedule_boundaries_mon_to_sat_and_sunday(self) -> None:
-        from src.business.rules import is_primary_alert_schedule, resolve_alert_phone
+        from src.business.rules import is_primary_alert_schedule, resolve_alert_phone, resolve_alert_phones
 
         phones = {
             "primary": "573242675789",
-            "offhours_39628": "573166166514",
+            "offhours_39628": "573166166514,573102422669",
             "offhours_39627": "573188095393",
         }
         # Lunes 2026-11-30
@@ -1594,12 +1594,12 @@ class AlertScheduleAndConfigTests(unittest.TestCase):
         self.assertTrue(is_primary_alert_schedule(datetime(2026, 12, 5, 9, 30, 0)))
         self.assertFalse(is_primary_alert_schedule(datetime(2026, 12, 5, 13, 0, 0)))
 
-        # Domingo 2026-12-06 todo el dia va por zona
+        # Domingo 2026-12-06 todo el dia va por zona (ambos numeros para Jamundi)
         self.assertFalse(is_primary_alert_schedule(datetime(2026, 12, 6, 10, 0, 0)))
-        p_sun_j, _ = resolve_alert_phone("39628", phones, now=datetime(2026, 12, 6, 10, 0, 0))
-        p_sun_y, _ = resolve_alert_phone("39627", phones, now=datetime(2026, 12, 6, 10, 0, 0))
-        self.assertEqual(p_sun_j, "573166166514")
-        self.assertEqual(p_sun_y, "573188095393")
+        p_sun_j_list, _ = resolve_alert_phones("39628", phones, now=datetime(2026, 12, 6, 10, 0, 0))
+        p_sun_y_list, _ = resolve_alert_phones("39627", phones, now=datetime(2026, 12, 6, 10, 0, 0))
+        self.assertEqual(p_sun_j_list, ["573166166514", "573102422669"])
+        self.assertEqual(p_sun_y_list, ["573188095393"])
 
         # En horario principal va al principal para ambas zonas
         p_mon_j, _ = resolve_alert_phone("39628", phones, now=datetime(2026, 11, 30, 10, 0, 0))
@@ -1615,13 +1615,13 @@ class AlertScheduleAndConfigTests(unittest.TestCase):
             processor = MagicMock()
             processor.storage = storage
             processor.settings.wa_alert_phone = "573242675789"
-            processor.settings.wa_alert_phone_offhours_39628 = "573166166514"
+            processor.settings.wa_alert_phone_offhours_39628 = "573166166514,573102422669"
             processor.settings.wa_alert_phone_offhours_39627 = "573188095393"
 
             initial = handle_command({"id": 30, "cmd": "get_alert_settings"}, processor)
             self.assertEqual(initial["type"], "alert_settings")
             self.assertEqual(initial["settings"]["primary"], "573242675789")
-            self.assertEqual(initial["settings"]["offhours_39628"], "573166166514")
+            self.assertEqual(initial["settings"]["offhours_39628"], "573166166514,573102422669")
             self.assertEqual(initial["settings"]["offhours_39627"], "573188095393")
 
             saved = handle_command(
@@ -1629,14 +1629,14 @@ class AlertScheduleAndConfigTests(unittest.TestCase):
                     "id": 31,
                     "cmd": "save_alert_settings",
                     "primary": "324 2675789",
-                    "offhours_39628": "316 6166514",
+                    "offhours_39628": "316 6166514, 310 2422669",
                     "offhours_39627": "318 8095393",
                 },
                 processor,
             )
             self.assertEqual(saved["type"], "alert_settings_saved")
             self.assertEqual(saved["settings"]["primary"], "573242675789")
-            self.assertEqual(saved["settings"]["offhours_39628"], "573166166514")
+            self.assertEqual(saved["settings"]["offhours_39628"], "573166166514,573102422669")
             self.assertEqual(saved["settings"]["offhours_39627"], "573188095393")
 
             err = handle_command(

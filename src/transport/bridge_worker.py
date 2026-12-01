@@ -11,7 +11,7 @@ from typing import Any
 from src.core.config import Settings
 from src.infrastructure.db_backend import create_backend_client
 from src.business.processor import AnnulmentProcessor, format_alert_message
-from src.business.rules import is_primary_alert_schedule, resolve_alert_phone
+from src.business.rules import is_primary_alert_schedule, resolve_alert_phones
 from src.infrastructure.storage import AuditStorage
 
 logger = logging.getLogger("bridge_worker")
@@ -41,10 +41,10 @@ def configure_worker_logging(logs_dir: Path) -> None:
 def _get_current_alert_settings(processor: AnnulmentProcessor) -> dict[str, Any]:
     settings = getattr(processor, "settings", None)
     raw_primary = getattr(settings, "wa_alert_phone", "")
-    raw_39628 = getattr(settings, "wa_alert_phone_offhours_39628", "573166166514")
+    raw_39628 = getattr(settings, "wa_alert_phone_offhours_39628", "573166166514,573102422669")
     raw_39627 = getattr(settings, "wa_alert_phone_offhours_39627", "573188095393")
     def_primary = raw_primary if isinstance(raw_primary, str) else ""
-    def_39628 = raw_39628 if isinstance(raw_39628, str) else "573166166514"
+    def_39628 = raw_39628 if isinstance(raw_39628, str) else "573166166514,573102422669"
     def_39627 = raw_39627 if isinstance(raw_39627, str) else "573188095393"
 
     get_phones = getattr(getattr(processor, "storage", None), "get_alert_phones", None)
@@ -140,11 +140,13 @@ def handle_command(
                 remitente=remitente,
                 texto_mensaje=texto_mensaje,
             )
+            alert_phones: list[str] = []
             alert_phone = ""
             alert_route = ""
             if alert_text:
                 phones = _get_current_alert_settings(processor)
-                alert_phone, alert_route = resolve_alert_phone(zona, phones)
+                alert_phones, alert_route = resolve_alert_phones(zona, phones)
+                alert_phone = ",".join(alert_phones)
 
             return {
                 "type": "result",
@@ -152,6 +154,7 @@ def handle_command(
                 "reply_text": reply_text,
                 "alert_text": alert_text,
                 "alert_phone": alert_phone,
+                "alert_phones": alert_phones,
                 "alert_route": alert_route,
                 "outcomes": [outcome.model_dump() for outcome in outcomes],
             }
