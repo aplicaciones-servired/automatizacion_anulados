@@ -14,7 +14,7 @@ pipeline {
         BOT_LOGS_DIR         = '/var/lib/jenkins/bot-anulados/logs'
         BOT_CATALOGOS_DIR    = '/var/lib/jenkins/bot-anulados/catalogos'
         DASHBOARD_BIND       = '0.0.0.0'
-        DASHBOARD_PORT       = '8080'
+        DASHBOARD_HOST_PORT  = '8085'
     }
 
     stages {
@@ -75,7 +75,7 @@ pipeline {
             steps {
                 sh '''
                     set -e
-                    URL="http://127.0.0.1:${DASHBOARD_PORT}/api/health"
+                    URL="http://127.0.0.1:${DASHBOARD_HOST_PORT}/api/health"
                     for i in $(seq 1 15); do
                         if curl -fsS "$URL"; then
                             echo ""
