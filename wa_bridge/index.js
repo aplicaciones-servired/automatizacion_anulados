@@ -14,6 +14,48 @@ function normalizeGroupName(name) {
   return String(name || '').trim().replace(/\s+/g, ' ').toLowerCase();
 }
 
+const CHROMIUM_LOCK_NAMES = new Set([
+  'SingletonLock',
+  'SingletonCookie',
+  'SingletonSocket',
+  'DevToolsActivePort',
+]);
+
+function cleanStaleChromiumLocks(rootDir, depth = 0, maxDepth = 3) {
+  if (!rootDir || depth > maxDepth || !fs.existsSync(rootDir)) {
+    return 0;
+  }
+  let removed = 0;
+  let entries = [];
+  try {
+    entries = fs.readdirSync(rootDir, { withFileTypes: true });
+  } catch {
+    return 0;
+  }
+
+  for (const entry of entries) {
+    const fullPath = path.join(rootDir, entry.name);
+    if (CHROMIUM_LOCK_NAMES.has(entry.name)) {
+      try {
+        fs.unlinkSync(fullPath);
+        removed += 1;
+      } catch {
+        try {
+          fs.rmSync(fullPath, { force: true });
+          removed += 1;
+        } catch {
+          // ignore
+        }
+      }
+      continue;
+    }
+    if (entry.isDirectory() && depth < maxDepth) {
+      removed += cleanStaleChromiumLocks(fullPath, depth + 1, maxDepth);
+    }
+  }
+  return removed;
+}
+
 function detectChromeExecutable() {
   const candidates = [
     process.env.CHROME_PATH,
@@ -471,6 +513,11 @@ async function main() {
     monitoredChatEntries = [];
     if (dashboard) dashboard.notifyStatus();
 
+    const cleanedLocks = cleanStaleChromiumLocks(config.wwebjs_auth_dir);
+    if (cleanedLocks > 0) {
+      logInfo(`Limpiados ${cleanedLocks} lock(s) previos de Chromium en ${config.wwebjs_auth_dir}.`);
+    }
+
     const client = new Client({
       authStrategy: new LocalAuth({
         dataPath: config.wwebjs_auth_dir,
@@ -685,7 +732,13 @@ async function main() {
   createAndStartWhatsAppClient();
 }
 
-main().catch((err) => {
-  console.error(`[wa_bridge] ${new Date().toISOString()} [ERROR] Fallo fatal en wa_bridge: ${err.stack || err.message}`);
-  process.exit(1);
-});
+if (require.main === module) {
+  main().catch((err) => {
+    console.error(`[wa_bridge] ${new Date().toISOString()} [ERROR] Fallo fatal en wa_bridge: ${err.stack || err.message}`);
+    process.exit(1);
+  });
+}
+
+module.exports = {
+  cleanStaleChromiumLocks,
+};

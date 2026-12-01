@@ -4,6 +4,7 @@ services:
       context: .
       dockerfile: Dockerfile
     container_name: bot-anulados
+    hostname: bot-anulados
     restart: unless-stopped
     shm_size: "1gb"
     env_file:
