@@ -1,1291 +1,2249 @@
 <!DOCTYPE html>
-<html lang="es">
+<html lang="es" data-theme="dark">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Bot de Anulados — Panel de Control</title>
+  <title>Bot Anulados · Servired &amp; Multired</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0%25' stop-color='%232563eb'/%3E%3Cstop offset='100%25' stop-color='%230ea5e9'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='16' fill='url(%23g)'/%3E%3Cpath d='M18 14h20l8 8v28a4 4 0 0 1-4 4H18a4 4 0 0 1-4-4V18a4 4 0 0 1 4-4z' fill='none' stroke='%23ffffff' stroke-width='3.5' stroke-linejoin='round'/%3E%3Cpath d='M38 14v8h8' fill='none' stroke='%23ffffff' stroke-width='3.5' stroke-linejoin='round'/%3E%3Cpath d='M23 36l6 6 13-13' fill='none' stroke='%2334d399' stroke-width='4.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
   <style>
     :root {
       --bg: #0b1120;
-      --surface: #111827;
-      --surface-2: #1e293b;
-      --border: #263348;
-      --text: #e2e8f0;
-      --muted: #94a3b8;
-      --accent: #38bdf8;
-      --green: #22c55e;
-      --yellow: #f59e0b;
-      --red: #ef4444;
-      --purple: #a855f7;
-      --radius: 12px;
+      --bg-elevated: #11192c;
+      --surface: #151f36;
+      --surface-2: #1b2744;
+      --surface-hover: #213052;
+      --border: rgba(148, 163, 184, 0.16);
+      --border-strong: rgba(148, 163, 184, 0.28);
+      --text: #f1f5f9;
+      --text-muted: #94a3b8;
+      --text-soft: #64748b;
+      --primary: #3b82f6;
+      --primary-hover: #2563eb;
+      --primary-soft: rgba(59, 130, 246, 0.16);
+      --accent: #0ea5e9;
+      --ok: #10b981;
+      --ok-soft: rgba(16, 185, 129, 0.16);
+      --warn: #f59e0b;
+      --warn-soft: rgba(245, 158, 11, 0.16);
+      --err: #ef4444;
+      --err-soft: rgba(239, 68, 68, 0.16);
+      --dup: #8b5cf6;
+      --dup-soft: rgba(139, 92, 246, 0.16);
+      --muted-soft: rgba(148, 163, 184, 0.14);
+      --shadow-sm: 0 1px 2px rgba(2, 6, 23, 0.35);
+      --shadow-md: 0 8px 24px rgba(2, 6, 23, 0.45);
+      --shadow-lg: 0 20px 50px rgba(2, 6, 23, 0.65);
+      --radius: 14px;
+      --radius-sm: 10px;
+      --sidebar-w: 252px;
+      --topbar-h: 64px;
+      --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
     }
+
+    html[data-theme="light"] {
+      --bg: #f1f5f9;
+      --bg-elevated: #ffffff;
+      --surface: #ffffff;
+      --surface-2: #f8fafc;
+      --surface-hover: #eef2f7;
+      --border: rgba(15, 23, 42, 0.1);
+      --border-strong: rgba(15, 23, 42, 0.2);
+      --text: #0f172a;
+      --text-muted: #475569;
+      --text-soft: #64748b;
+      --primary: #2563eb;
+      --primary-hover: #1d4ed8;
+      --primary-soft: rgba(37, 99, 235, 0.1);
+      --accent: #0284c7;
+      --ok: #059669;
+      --ok-soft: rgba(5, 150, 105, 0.12);
+      --warn: #d97706;
+      --warn-soft: rgba(217, 119, 6, 0.12);
+      --err: #dc2626;
+      --err-soft: rgba(220, 38, 38, 0.12);
+      --dup: #7c3aed;
+      --dup-soft: rgba(124, 58, 237, 0.12);
+      --muted-soft: rgba(100, 116, 139, 0.12);
+      --shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.08);
+      --shadow-md: 0 8px 24px rgba(15, 23, 42, 0.08);
+      --shadow-lg: 0 20px 50px rgba(15, 23, 42, 0.18);
+    }
+
     * { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; }
     body {
-      margin: 0;
-      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      font-family: var(--font);
       background: var(--bg);
       color: var(--text);
-      line-height: 1.45;
+      font-size: 14px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
     }
-    .topbar {
+
+    .hidden { display: none !important; }
+    .mono { font-family: var(--mono); }
+    .muted { color: var(--text-muted); }
+    .soft { color: var(--text-soft); }
+
+    /* Brand SVG helper */
+    .brand-icon {
+      width: 38px;
+      height: 38px;
+      flex-shrink: 0;
+      border-radius: 11px;
+      box-shadow: 0 6px 16px rgba(37, 99, 235, 0.35);
+    }
+    .brand-icon.lg { width: 54px; height: 54px; border-radius: 15px; }
+
+    /* Login screen */
+    .login-wrap {
+      min-height: 100vh;
       display: flex;
-      flex-wrap: wrap;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      background:
+        radial-gradient(circle at 18% 18%, rgba(59, 130, 246, 0.2), transparent 45%),
+        radial-gradient(circle at 82% 80%, rgba(16, 185, 129, 0.16), transparent 45%),
+        var(--bg);
+    }
+    .login-card {
+      width: 100%;
+      max-width: 410px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 32px 28px;
+      box-shadow: var(--shadow-lg);
+    }
+    .login-head {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      margin-bottom: 22px;
+    }
+    .login-head h1 { margin: 0; font-size: 20px; font-weight: 700; }
+    .login-head p { margin: 2px 0 0; font-size: 13px; color: var(--text-muted); }
+
+    /* App Layout */
+    .app-shell {
+      display: flex;
+      min-height: 100vh;
+    }
+    .sidebar {
+      width: var(--sidebar-w);
+      background: var(--bg-elevated);
+      border-right: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      position: fixed;
+      inset: 0 auto 0 0;
+      z-index: 40;
+      transition: width 0.2s ease, transform 0.2s ease;
+    }
+    body.sidebar-collapsed .sidebar { width: 74px; }
+    body.sidebar-collapsed .sidebar .nav-label,
+    body.sidebar-collapsed .sidebar .brand-text,
+    body.sidebar-collapsed .sidebar .sidebar-foot-text { display: none; }
+    body.sidebar-collapsed .sidebar .brand-row { justify-content: center; padding: 16px 10px; }
+    body.sidebar-collapsed .sidebar .nav-btn { justify-content: center; padding: 11px; }
+    body.sidebar-collapsed .main-area { margin-left: 74px; }
+
+    .brand-row {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 16px 18px;
+      border-bottom: 1px solid var(--border);
+      min-height: var(--topbar-h);
+    }
+    .brand-text strong { display: block; font-size: 15px; font-weight: 700; letter-spacing: -0.01em; }
+    .brand-text span { display: block; font-size: 11.5px; color: var(--text-muted); }
+
+    .nav-list {
+      padding: 14px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      flex: 1;
+      overflow-y: auto;
+    }
+    .nav-btn {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      width: 100%;
+      padding: 10px 13px;
+      border: 1px solid transparent;
+      border-radius: 11px;
+      background: transparent;
+      color: var(--text-muted);
+      font-size: 13.5px;
+      font-weight: 600;
+      cursor: pointer;
+      text-align: left;
+      transition: all 0.15s ease;
+    }
+    .nav-btn:hover { background: var(--surface-2); color: var(--text); }
+    .nav-btn.active {
+      background: var(--primary-soft);
+      color: var(--primary);
+      border-color: rgba(59, 130, 246, 0.25);
+    }
+    .nav-btn svg { width: 18px; height: 18px; flex-shrink: 0; }
+    .nav-badge {
+      margin-left: auto;
+      font-size: 11px;
+      padding: 1px 7px;
+      border-radius: 999px;
+      background: var(--surface-2);
+      color: var(--text-muted);
+      border: 1px solid var(--border);
+    }
+
+    .sidebar-foot {
+      padding: 12px 14px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+
+    .main-area {
+      flex: 1;
+      margin-left: var(--sidebar-w);
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      transition: margin-left 0.2s ease;
+    }
+
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 30;
+      min-height: var(--topbar-h);
+      background: rgba(17, 25, 44, 0.85);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--border);
+      padding: 10px 22px;
+      display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 12px;
-      padding: 14px 22px;
-      background: var(--surface);
-      border-bottom: 1px solid var(--border);
-      position: sticky;
-      top: 0;
-      z-index: 20;
-    }
-    .brand {
-      display: flex;
-      align-items: center;
-      gap: 12px;
       flex-wrap: wrap;
     }
-    .brand h1 {
-      margin: 0;
-      font-size: 1.15rem;
-      font-weight: 700;
-      letter-spacing: -0.01em;
+    html[data-theme="light"] .topbar {
+      background: rgba(255, 255, 255, 0.88);
     }
+    .topbar-left, .topbar-right {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .page-title {
+      font-size: 16px;
+      font-weight: 700;
+      margin: 0;
+    }
+
+    .content {
+      padding: 20px 22px 36px;
+      max-width: 1460px;
+      width: 100%;
+      margin: 0 auto;
+    }
+
+    /* Status Pills */
     .pill {
       display: inline-flex;
       align-items: center;
       gap: 6px;
       padding: 4px 10px;
       border-radius: 999px;
-      font-size: 0.78rem;
+      font-size: 12px;
       font-weight: 600;
-      background: var(--surface-2);
-      border: 1px solid var(--border);
+      border: 1px solid transparent;
+      white-space: nowrap;
     }
-    .dot {
+    .pill .dot {
       width: 8px;
       height: 8px;
       border-radius: 50%;
-      background: var(--muted);
+      background: currentColor;
     }
-    .pill.ready .dot { background: var(--green); box-shadow: 0 0 8px var(--green); }
-    .pill.qr .dot, .pill.paused .dot { background: var(--yellow); box-shadow: 0 0 8px var(--yellow); }
-    .pill.error .dot, .pill.disconnected .dot { background: var(--red); }
-    .pill.prod { border-color: rgba(34, 197, 94, 0.4); color: #86efac; }
-    .pill.dry { border-color: rgba(245, 158, 11, 0.45); color: #fde68a; }
-    .controls {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 8px;
+    .pill-ok { background: var(--ok-soft); color: var(--ok); border-color: rgba(16, 185, 129, 0.25); }
+    .pill-warn { background: var(--warn-soft); color: var(--warn); border-color: rgba(245, 158, 11, 0.25); }
+    .pill-err { background: var(--err-soft); color: var(--err); border-color: rgba(239, 68, 68, 0.25); }
+    .pill-info { background: var(--primary-soft); color: var(--primary); border-color: rgba(59, 130, 246, 0.25); }
+    .pill-dup { background: var(--dup-soft); color: var(--dup); border-color: rgba(139, 92, 246, 0.25); }
+    .pill-muted { background: var(--muted-soft); color: var(--text-muted); border-color: var(--border); }
+
+    @keyframes pulseDot {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.45; transform: scale(0.8); }
     }
-    button, .btn {
-      cursor: pointer;
+    .pulse .dot { animation: pulseDot 1.6s infinite ease-in-out; }
+
+    /* Buttons & Inputs */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      padding: 8px 13px;
+      border-radius: 9px;
       border: 1px solid var(--border);
       background: var(--surface-2);
       color: var(--text);
-      padding: 7px 13px;
-      border-radius: 8px;
-      font-size: 0.84rem;
+      font-size: 13px;
       font-weight: 600;
-      transition: background 0.15s, border-color 0.15s;
+      cursor: pointer;
+      transition: all 0.15s ease;
       text-decoration: none;
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
+      white-space: nowrap;
     }
-    button:hover, .btn:hover { background: #293548; border-color: #3b4f6e; }
-    button.primary { background: #0284c7; border-color: #0ea5e9; color: #fff; }
-    button.primary:hover { background: #0369a1; }
-    button.warn { border-color: rgba(245, 158, 11, 0.5); color: #fcd34d; }
-    button.danger { border-color: rgba(239, 68, 68, 0.5); color: #fca5a5; }
-    button:disabled { opacity: 0.5; cursor: not-allowed; }
-    .tabs {
-      display: flex;
-      gap: 6px;
-      padding: 10px 22px 0;
-      border-bottom: 1px solid var(--border);
-      background: var(--surface);
-      overflow-x: auto;
+    .btn:hover:not(:disabled) { background: var(--surface-hover); border-color: var(--border-strong); }
+    .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+    .btn svg { width: 15px; height: 15px; flex-shrink: 0; }
+    .btn-sm { padding: 5px 10px; font-size: 12px; border-radius: 8px; }
+    .btn-xs { padding: 3px 8px; font-size: 11.5px; border-radius: 7px; }
+    .btn-icon { padding: 8px; width: 36px; height: 36px; }
+    .btn-primary {
+      background: var(--primary);
+      border-color: var(--primary);
+      color: #ffffff;
     }
-    .tab-btn {
-      background: transparent;
-      border: none;
-      border-bottom: 2px solid transparent;
-      border-radius: 0;
-      padding: 10px 14px;
-      color: var(--muted);
+    .btn-primary:hover:not(:disabled) { background: var(--primary-hover); border-color: var(--primary-hover); }
+    .btn-ok { background: var(--ok-soft); color: var(--ok); border-color: rgba(16, 185, 129, 0.3); }
+    .btn-warn { background: var(--warn-soft); color: var(--warn); border-color: rgba(245, 158, 11, 0.3); }
+    .btn-err { background: var(--err-soft); color: var(--err); border-color: rgba(239, 68, 68, 0.3); }
+
+    .input, .select, .textarea {
+      width: 100%;
+      padding: 8px 11px;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      font-family: var(--font);
+      font-size: 13px;
+      outline: none;
+      transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    }
+    .input:focus, .select:focus, .textarea:focus {
+      border-color: var(--primary);
+      box-shadow: 0 0 0 3px var(--primary-soft);
+    }
+    .field-label {
+      display: block;
+      font-size: 12px;
       font-weight: 600;
+      color: var(--text-muted);
+      margin-bottom: 5px;
     }
-    .tab-btn.active {
-      color: var(--accent);
-      border-bottom-color: var(--accent);
-      background: transparent;
-    }
-    .container {
-      max-width: 1380px;
-      margin: 0 auto;
-      padding: 20px;
-    }
-    .tab-panel { display: none; }
-    .tab-panel.active { display: block; }
-    .grid-kpis {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
-      gap: 14px;
-      margin-bottom: 18px;
-    }
+
+    /* Cards & Grids */
     .card {
       background: var(--surface);
       border: 1px solid var(--border);
       border-radius: var(--radius);
-      padding: 16px;
+      padding: 18px;
+      box-shadow: var(--shadow-sm);
     }
-    .card h2, .card h3 {
-      margin: 0 0 10px;
-      font-size: 0.96rem;
-      color: #f8fafc;
+    .card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 14px;
+      flex-wrap: wrap;
     }
-    .kpi-label { font-size: 0.78rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
-    .kpi-val { font-size: 1.65rem; font-weight: 700; margin: 4px 0; }
-    .kpi-sub { font-size: 0.82rem; color: var(--muted); }
-    .split {
+    .card-title {
+      margin: 0;
+      font-size: 14.5px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .grid-4 {
       display: grid;
-      grid-template-columns: 360px 1fr;
-      gap: 16px;
-      margin-bottom: 18px;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 14px;
     }
-    .split-2 {
+    .grid-2 {
       display: grid;
-      grid-template-columns: 1fr 1fr;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
       gap: 16px;
-      margin-bottom: 18px;
     }
-    @media (max-width: 960px) {
-      .split, .split-2 { grid-template-columns: 1fr; }
+    .grid-panel {
+      display: grid;
+      grid-template-columns: 370px minmax(0, 1fr);
+      gap: 16px;
+      align-items: start;
     }
-    .qr-box {
+    .grid-charts {
+      display: grid;
+      grid-template-columns: 320px minmax(0, 1fr) 290px;
+      gap: 16px;
+      align-items: stretch;
+    }
+    .stack { display: flex; flex-direction: column; gap: 16px; }
+
+    /* KPI Card */
+    .kpi-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px 18px;
       display: flex;
       flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      text-align: center;
-      min-height: 310px;
-    }
-    .qr-frame {
-      background: #ffffff;
-      padding: 12px;
-      border-radius: 12px;
-      width: 240px;
-      height: 240px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      margin: 10px 0;
-    }
-    .qr-frame svg { width: 100%; height: 100%; display: block; }
-    .chart-bars {
-      display: flex;
-      align-items: flex-end;
       gap: 10px;
-      height: 150px;
-      padding-top: 14px;
+      box-shadow: var(--shadow-sm);
+      position: relative;
+      overflow: hidden;
     }
-    .bar-col {
+    .kpi-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .kpi-label { font-size: 12.5px; font-weight: 600; color: var(--text-muted); }
+    .kpi-icon {
+      width: 34px;
+      height: 34px;
+      border-radius: 10px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--primary-soft);
+      color: var(--primary);
+    }
+    .kpi-icon.ok { background: var(--ok-soft); color: var(--ok); }
+    .kpi-icon.warn { background: var(--warn-soft); color: var(--warn); }
+    .kpi-icon.err { background: var(--err-soft); color: var(--err); }
+    .kpi-icon.dup { background: var(--dup-soft); color: var(--dup); }
+    .kpi-val {
+      font-size: 26px;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      line-height: 1.1;
+    }
+    .kpi-sub { font-size: 12px; color: var(--text-muted); }
+
+    /* Processing banner */
+    .processing-banner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 16px;
+      border-radius: 12px;
+      border: 1px solid rgba(59, 130, 246, 0.35);
+      background: linear-gradient(90deg, rgba(59, 130, 246, 0.14), rgba(14, 165, 233, 0.08));
+      flex-wrap: wrap;
+    }
+    .spinner {
+      width: 16px;
+      height: 16px;
+      border: 2.5px solid var(--primary-soft);
+      border-top-color: var(--primary);
+      border-radius: 50%;
+      animation: spin 0.8s linear infinite;
+      flex-shrink: 0;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* QR Box */
+    .qr-stage {
+      background: #ffffff;
+      border-radius: 14px;
+      padding: 16px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 246px;
+      border: 1px solid var(--border);
+    }
+    .qr-stage svg { max-width: 224px; width: 100%; height: auto; display: block; }
+    .qr-connected {
+      text-align: center;
+      color: #0f172a;
+      padding: 14px;
+    }
+    .qr-connected-badge {
+      width: 56px;
+      height: 56px;
+      border-radius: 50%;
+      background: rgba(16, 185, 129, 0.15);
+      color: #059669;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      margin-bottom: 10px;
+    }
+
+    /* Group chips & zone bars */
+    .group-list { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+    .group-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 9px 12px;
+      border-radius: 10px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      font-size: 13px;
+    }
+    .zone-box {
+      padding: 12px 14px;
+      border-radius: 11px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+    }
+    .progress-track {
+      height: 8px;
+      border-radius: 999px;
+      background: var(--muted-soft);
+      overflow: hidden;
+      margin-top: 8px;
+    }
+    .progress-fill {
+      height: 100%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, var(--ok), var(--accent));
+      transition: width 0.3s ease;
+    }
+
+    /* SVG Charts */
+    .donut-wrap {
+      display: flex;
+      align-items: center;
+      gap: 18px;
+      flex-wrap: wrap;
+      justify-content: center;
+    }
+    .donut-legend {
       flex: 1;
+      min-width: 140px;
       display: flex;
       flex-direction: column;
-      align-items: center;
-      height: 100%;
-      justify-content: flex-end;
-      gap: 4px;
+      gap: 7px;
     }
-    .bar-stack {
-      width: 100%;
-      max-width: 38px;
-      background: var(--surface-2);
-      border-radius: 6px 6px 2px 2px;
-      overflow: hidden;
+    .legend-row {
       display: flex;
-      flex-direction: column-reverse;
-      min-height: 4px;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12.5px;
+      gap: 8px;
     }
-    .bar-ok { background: var(--green); }
-    .bar-fail { background: var(--yellow); }
-    .bar-num { font-size: 0.74rem; color: var(--text); font-weight: 600; }
-    .bar-lbl { font-size: 0.72rem; color: var(--muted); }
+    .legend-left { display: flex; align-items: center; gap: 7px; color: var(--text-muted); }
+    .legend-swatch { width: 10px; height: 10px; border-radius: 3px; flex-shrink: 0; }
+    .bar-chart-wrap {
+      width: 100%;
+      overflow-x: auto;
+    }
+
+    /* Filter chips & toolbars */
     .toolbar {
       display: flex;
-      flex-wrap: wrap;
-      gap: 10px;
-      margin-bottom: 14px;
       align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
     }
-    input, select {
-      background: var(--bg);
-      color: var(--text);
+    .chip-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      margin-bottom: 12px;
+    }
+    .chip {
+      padding: 5px 11px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
       border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 8px 10px;
-      font-size: 0.85rem;
+      background: var(--surface-2);
+      color: var(--text-muted);
+      cursor: pointer;
+      transition: all 0.15s ease;
     }
-    input[type="text"], input[type="password"], input[type="search"] { min-width: 210px; }
-    .table-wrap { overflow-x: auto; }
+    .chip:hover { color: var(--text); border-color: var(--border-strong); }
+    .chip.active {
+      background: var(--primary-soft);
+      color: var(--primary);
+      border-color: rgba(59, 130, 246, 0.35);
+    }
+
+    /* Tables */
+    .table-wrap {
+      overflow-x: auto;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      background: var(--surface-2);
+    }
     table {
       width: 100%;
       border-collapse: collapse;
-      font-size: 0.84rem;
+      font-size: 13px;
     }
     th, td {
+      padding: 10px 12px;
       text-align: left;
-      padding: 9px 10px;
       border-bottom: 1px solid var(--border);
       vertical-align: middle;
     }
-    th { color: var(--muted); font-weight: 600; font-size: 0.76rem; text-transform: uppercase; }
-    tr:hover td { background: rgba(30, 41, 59, 0.55); }
-    .badge {
-      display: inline-block;
-      padding: 2px 8px;
-      border-radius: 6px;
-      font-size: 0.74rem;
+    th {
+      font-size: 11.5px;
       font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--text-muted);
+      background: var(--surface);
+      white-space: nowrap;
     }
-    .badge-ANULADO { background: rgba(34, 197, 94, 0.16); color: #86efac; }
-    .badge-REVISION_MANUAL { background: rgba(245, 158, 11, 0.18); color: #fde68a; }
-    .badge-RECHAZADO, .badge-ERROR { background: rgba(239, 68, 68, 0.18); color: #fca5a5; }
-    .badge-DUPLICADO { background: rgba(148, 163, 184, 0.18); color: #cbd5e1; }
-    .badge-DRY_RUN { background: rgba(168, 85, 247, 0.2); color: #d8b4fe; }
-    .badge-IGNORADO { background: rgba(100, 116, 139, 0.2); color: #94a3b8; }
-    .log-box {
-      background: #060a14;
+    tbody tr:hover { background: var(--surface-hover); }
+    tbody tr:last-child td { border-bottom: none; }
+    .truncate {
+      max-width: 240px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    /* Logs console */
+    .log-console {
+      background: #070b14;
+      color: #cbd5e1;
       border: 1px solid var(--border);
-      border-radius: 10px;
-      padding: 12px;
-      height: 480px;
+      border-radius: 12px;
+      padding: 12px 14px;
+      font-family: var(--mono);
+      font-size: 12px;
+      height: 500px;
       overflow-y: auto;
-      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      font-size: 0.8rem;
+      line-height: 1.55;
     }
-    .log-line { padding: 2px 0; border-bottom: 1px solid rgba(38, 51, 72, 0.35); word-break: break-word; }
-    .log-ts { color: #64748b; margin-right: 6px; }
-    .log-INFO { color: #38bdf8; }
-    .log-WARN { color: #fbbf24; }
-    .log-ERROR { color: #f87171; }
-    .muted { color: var(--muted); }
+    .log-line {
+      display: flex;
+      gap: 10px;
+      padding: 2px 4px;
+      border-radius: 5px;
+      word-break: break-word;
+    }
+    .log-line:hover { background: rgba(255, 255, 255, 0.04); }
+    .log-ts { color: #64748b; flex-shrink: 0; }
+    .log-lvl { font-weight: 700; min-width: 48px; flex-shrink: 0; }
+    .log-lvl.INFO { color: #38bdf8; }
+    .log-lvl.WARN { color: #fbbf24; }
+    .log-lvl.ERROR { color: #f87171; }
+    .log-src { color: #a78bfa; min-width: 52px; flex-shrink: 0; }
+
+    /* Modal & Photo Lightbox */
     .modal-backdrop {
       position: fixed;
       inset: 0;
-      background: rgba(2, 6, 23, 0.78);
-      display: none;
+      z-index: 80;
+      background: rgba(2, 6, 23, 0.72);
+      backdrop-filter: blur(4px);
+      display: flex;
       align-items: center;
       justify-content: center;
       padding: 18px;
-      z-index: 50;
     }
-    .modal-backdrop.open { display: flex; }
-    .modal {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 14px;
-      max-width: 880px;
+    .modal-card {
       width: 100%;
-      max-height: 90vh;
+      max-width: 960px;
+      max-height: 92vh;
       overflow-y: auto;
-      padding: 20px;
+      background: var(--surface);
+      border: 1px solid var(--border-strong);
+      border-radius: 16px;
+      padding: 22px;
+      box-shadow: var(--shadow-lg);
     }
-    .modal-head {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      margin-bottom: 14px;
-    }
-    .detail-grid {
+    .modal-grid {
       display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 16px;
+      grid-template-columns: 320px minmax(0, 1fr);
+      gap: 18px;
+      align-items: start;
     }
-    @media (max-width: 760px) { .detail-grid { grid-template-columns: 1fr; } }
-    .photo-preview {
-      max-width: 100%;
-      max-height: 440px;
-      border-radius: 10px;
+    .photo-frame {
+      background: var(--surface-2);
       border: 1px solid var(--border);
-      object-fit: contain;
-      background: #020617;
+      border-radius: 12px;
+      padding: 10px;
+      text-align: center;
     }
-    .kv { display: grid; grid-template-columns: 140px 1fr; gap: 6px 10px; font-size: 0.85rem; }
-    .kv dt { color: var(--muted); font-weight: 600; }
-    .kv dd { margin: 0; word-break: break-word; }
-    .login-screen {
-      min-height: 100vh;
-      display: none;
+    .photo-frame img {
+      max-width: 100%;
+      max-height: 400px;
+      border-radius: 8px;
+      cursor: zoom-in;
+      object-fit: contain;
+    }
+    .lightbox {
+      position: fixed;
+      inset: 0;
+      z-index: 100;
+      background: rgba(2, 6, 23, 0.92);
+      display: flex;
+      flex-direction: column;
       align-items: center;
       justify-content: center;
-      padding: 20px;
+      padding: 24px;
+      cursor: zoom-out;
     }
-    .login-screen.open { display: flex; }
-    .login-card { width: 100%; max-width: 380px; }
-    .toast {
-      position: fixed;
-      bottom: 18px;
-      right: 18px;
+    .lightbox img {
+      max-width: 94vw;
+      max-height: 86vh;
+      border-radius: 10px;
+      box-shadow: var(--shadow-lg);
+    }
+
+    /* Key-value dl */
+    .kv-list {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px 14px;
+      margin: 0;
+    }
+    .kv-item {
+      padding: 10px 12px;
+      border-radius: 10px;
       background: var(--surface-2);
-      border: 1px solid var(--accent);
+      border: 1px solid var(--border);
+    }
+    .kv-item dt { font-size: 11px; color: var(--text-muted); text-transform: uppercase; font-weight: 700; }
+    .kv-item dd { margin: 3px 0 0; font-size: 13px; font-weight: 600; word-break: break-word; }
+
+    /* Toast */
+    .toast-stack {
+      position: fixed;
+      right: 18px;
+      bottom: 18px;
+      z-index: 120;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      max-width: 360px;
+    }
+    .toast {
+      background: var(--surface);
       color: var(--text);
+      border: 1px solid var(--border-strong);
+      border-left: 4px solid var(--primary);
       padding: 10px 14px;
       border-radius: 10px;
-      font-size: 0.85rem;
-      z-index: 60;
-      display: none;
+      box-shadow: var(--shadow-md);
+      font-size: 13px;
+      font-weight: 600;
     }
-    .toast.show { display: block; }
+    .toast.ok { border-left-color: var(--ok); }
+    .toast.err { border-left-color: var(--err); }
+    .toast.warn { border-left-color: var(--warn); }
+
+    /* Mobile drawer */
+    .mobile-only { display: none; }
+    .sidebar-backdrop {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(2, 6, 23, 0.55);
+      z-index: 35;
+    }
+
+    @media (max-width: 1160px) {
+      .grid-charts { grid-template-columns: 1fr; }
+      .grid-panel { grid-template-columns: 1fr; }
+      .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @media (max-width: 860px) {
+      .mobile-only { display: inline-flex; }
+      .desktop-only { display: none; }
+      .sidebar { transform: translateX(-100%); width: 252px !important; }
+      body.sidebar-open .sidebar { transform: translateX(0); }
+      body.sidebar-open .sidebar-backdrop { display: block; }
+      .main-area { margin-left: 0 !important; }
+      .modal-grid { grid-template-columns: 1fr; }
+      .grid-2, .kv-list { grid-template-columns: 1fr; }
+      .content { padding: 14px; }
+    }
+    @media (max-width: 540px) {
+      .grid-4 { grid-template-columns: 1fr; }
+    }
   </style>
 </head>
 <body>
-  <div id="loginScreen" class="login-screen">
-    <div class="card login-card">
-      <h2>Acceso al Panel — Bot de Anulados</h2>
-      <p class="muted" style="font-size:0.86rem;">Ingresa la contraseña configurada en <code>DASHBOARD_PASSWORD</code>.</p>
-      <form id="loginForm" style="display:flex; flex-direction:column; gap:10px; margin-top:12px;">
-        <input id="loginPassword" type="password" placeholder="Contraseña" required autocomplete="current-password" />
-        <button type="submit" class="primary">Entrar</button>
-        <div id="loginError" class="muted" style="color:#fca5a5; font-size:0.82rem;"></div>
-      </form>
-    </div>
+
+  <!-- Login View -->
+  <div id="login-view" class="login-wrap hidden">
+    <form id="login-form" class="login-card">
+      <div class="login-head">
+        <svg class="brand-icon lg" viewBox="0 0 64 64" aria-hidden="true">
+          <defs>
+            <linearGradient id="brandGradLogin" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stop-color="#2563eb" />
+              <stop offset="100%" stop-color="#0ea5e9" />
+            </linearGradient>
+          </defs>
+          <rect width="64" height="64" rx="16" fill="url(#brandGradLogin)" />
+          <path d="M18 14h20l8 8v28a4 4 0 0 1-4 4H18a4 4 0 0 1-4-4V18a4 4 0 0 1 4-4z" fill="none" stroke="#ffffff" stroke-width="3.5" stroke-linejoin="round" />
+          <path d="M38 14v8h8" fill="none" stroke="#ffffff" stroke-width="3.5" stroke-linejoin="round" />
+          <path d="M23 36l6 6 13-13" fill="none" stroke="#34d399" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+        <div>
+          <h1>Bot Anulados</h1>
+          <p>Panel Operativo · Servired &amp; Multired</p>
+        </div>
+      </div>
+      <div style="margin-bottom: 14px;">
+        <label class="field-label" for="login-password">Contraseña del panel</label>
+        <input id="login-password" type="password" class="input" placeholder="Ingresa la contraseña" autocomplete="current-password" required />
+      </div>
+      <div id="login-error" class="muted hidden" style="color: var(--err); font-size: 12.5px; margin-bottom: 12px;"></div>
+      <button type="submit" class="btn btn-primary" style="width: 100%; padding: 10px 14px;">Entrar al panel</button>
+    </form>
   </div>
 
-  <div id="appShell" style="display:none;">
-    <header class="topbar">
-      <div class="brand">
-        <h1>Bot de Anulados</h1>
-        <span id="statusPill" class="pill"><span class="dot"></span><span id="statusText">Iniciando...</span></span>
-        <span id="modePill" class="pill">—</span>
-      </div>
-      <div class="controls">
-        <button id="btnPause" onclick="togglePause()">Pausar cola</button>
-        <button onclick="runControl('catchup', 'Barrido inicial ejecutado')">Barrido ahora</button>
-        <button class="warn" onclick="confirmControl('logout', '¿Cerrar sesión de WhatsApp para generar un QR nuevo?', 'Sesión cerrada; generando QR...')">Nuevo QR</button>
-        <button onclick="confirmControl('restart', '¿Reiniciar el cliente de WhatsApp Web?', 'Reiniciando cliente WhatsApp...')">Reiniciar</button>
-        <button id="btnLogoutAuth" style="display:none;" onclick="logoutAuth()">Salir</button>
-      </div>
-    </header>
+  <!-- Main App Shell -->
+  <div id="app-view" class="app-shell hidden">
+    <div id="sidebar-backdrop" class="sidebar-backdrop"></div>
 
-    <nav class="tabs">
-      <button class="tab-btn active" data-tab="panel" onclick="switchTab('panel')">Panel y QR</button>
-      <button class="tab-btn" data-tab="records" onclick="switchTab('records')">Registros</button>
-      <button class="tab-btn" data-tab="logs" onclick="switchTab('logs')">Logs en Vivo</button>
-      <button class="tab-btn" data-tab="learning" onclick="switchTab('learning')">Aprendizaje</button>
-      <button class="tab-btn" data-tab="config" onclick="switchTab('config')">Configuración y Catálogo PDV</button>
-    </nav>
+    <aside class="sidebar" aria-label="Navegación principal">
+      <div class="brand-row">
+        <svg class="brand-icon" viewBox="0 0 64 64" aria-hidden="true">
+          <defs>
+            <linearGradient id="brandGradSide" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stop-color="#2563eb" />
+              <stop offset="100%" stop-color="#0ea5e9" />
+            </linearGradient>
+          </defs>
+          <rect width="64" height="64" rx="16" fill="url(#brandGradSide)" />
+          <path d="M18 14h20l8 8v28a4 4 0 0 1-4 4H18a4 4 0 0 1-4-4V18a4 4 0 0 1 4-4z" fill="none" stroke="#ffffff" stroke-width="3.5" stroke-linejoin="round" />
+          <path d="M38 14v8h8" fill="none" stroke="#ffffff" stroke-width="3.5" stroke-linejoin="round" />
+          <path d="M23 36l6 6 13-13" fill="none" stroke="#34d399" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+        <div class="brand-text">
+          <strong>Bot Anulados</strong>
+          <span>Servired · Multired</span>
+        </div>
+      </div>
 
-    <main class="container">
-      <!-- TAB 1: PANEL Y QR -->
-      <section id="tab-panel" class="tab-panel active">
-        <div class="split">
-          <div class="card qr-box" id="qrCard">
-            <h2 id="qrTitle">Vinculación WhatsApp</h2>
-            <div id="qrContent" class="muted">Cargando estado de WhatsApp...</div>
+      <nav class="nav-list">
+        <button class="nav-btn active" data-tab="panel">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></svg>
+          <span class="nav-label">Panel y QR</span>
+        </button>
+        <button class="nav-btn" data-tab="records">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/><rect x="9" y="3" width="6" height="4" rx="1"/><path d="M9 12h6M9 16h4"/></svg>
+          <span class="nav-label">Registros</span>
+          <span id="nav-records-count" class="nav-badge nav-label">0</span>
+        </button>
+        <button class="nav-btn" data-tab="logs">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+          <span class="nav-label">Logs en vivo</span>
+          <span id="nav-logs-err" class="nav-badge nav-label hidden" style="color: var(--err);">0</span>
+        </button>
+        <button class="nav-btn" data-tab="learning">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2a7 7 0 0 1 7 7c0 2.5-1.3 4.7-3.2 6l-.8 3H9l-.8-3C6.3 13.7 5 11.5 5 9a7 7 0 0 1 7-7z"/><line x1="9" y1="21" x2="15" y2="21"/></svg>
+          <span class="nav-label">Aprendizaje</span>
+          <span id="nav-learning-count" class="nav-badge nav-label">0</span>
+        </button>
+        <button class="nav-btn" data-tab="config">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          <span class="nav-label">Configuración y PDV</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-foot">
+        <span class="sidebar-foot-text">Uptime: <strong id="uptime-label">0s</strong></span>
+        <button id="btn-collapse-sidebar" class="btn btn-xs desktop-only" title="Contraer o expandir menú">⇄</button>
+      </div>
+    </aside>
+
+    <div class="main-area">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button id="btn-mobile-menu" class="btn btn-icon mobile-only" title="Abrir menú">☰</button>
+          <h2 id="topbar-title" class="page-title">Panel y Conexión WhatsApp</h2>
+          <span id="wa-status-pill" class="pill pill-muted"><span class="dot"></span><span>Iniciando</span></span>
+          <span id="sse-pill" class="pill pill-muted" title="Conexión en tiempo real"><span class="dot"></span><span>SSE</span></span>
+          <span id="mode-pill" class="pill pill-info">Cargando...</span>
+        </div>
+
+        <div class="topbar-right">
+          <button id="btn-theme" class="btn btn-sm" title="Cambiar tema claro/oscuro">☀ Tema</button>
+          <button id="btn-pause-resume" class="btn btn-sm btn-warn">Pausar</button>
+          <button id="btn-catchup" class="btn btn-sm">Barrido ahora</button>
+          <button id="btn-new-qr" class="btn btn-sm">Nuevo QR</button>
+          <button id="btn-restart" class="btn btn-sm btn-err">Reiniciar</button>
+          <button id="btn-logout-panel" class="btn btn-sm hidden">Salir</button>
+        </div>
+      </header>
+
+      <main class="content">
+        <!-- TAB 1: PANEL -->
+        <section id="tab-panel" class="tab-section stack">
+          <div id="processing-banner" class="processing-banner hidden">
+            <div style="display: flex; align-items: center; gap: 10px;">
+              <span class="spinner"></span>
+              <div>
+                <strong id="processing-title">Procesando solicitud...</strong>
+                <div id="processing-sub" class="muted" style="font-size: 12px;"></div>
+              </div>
+            </div>
+            <span id="queue-pill" class="pill pill-info">Cola: 0</span>
           </div>
 
-          <div>
-            <div class="grid-kpis">
-              <div class="card">
-                <div class="kpi-label">Anulados Hoy</div>
-                <div class="kpi-val" id="kpiAnuladosHoy">0</div>
-                <div class="kpi-sub" id="kpiAnuladosTotal">Total histórico: 0</div>
+          <!-- KPIs -->
+          <div class="grid-4">
+            <div class="kpi-card">
+              <div class="kpi-top">
+                <span class="kpi-label">Anulados hoy</span>
+                <span class="kpi-icon ok">✓</span>
               </div>
-              <div class="card">
-                <div class="kpi-label">Valor Anulado Hoy</div>
-                <div class="kpi-val" id="kpiValorHoy">$0</div>
-                <div class="kpi-sub" id="kpiValorTotal">Histórico: $0</div>
+              <div id="kpi-today-anulados" class="kpi-val">0</div>
+              <div id="kpi-today-valor" class="kpi-sub">\$ 0 · Tasa éxito: 0%</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-top">
+                <span class="kpi-label">Revisión / Fallos hoy</span>
+                <span class="kpi-icon warn">!</span>
               </div>
-              <div class="card">
-                <div class="kpi-label">Revisión / Rechazados</div>
-                <div class="kpi-val" id="kpiFallosHoy">0</div>
-                <div class="kpi-sub" id="kpiFallosTotal">Histórico: 0</div>
+              <div id="kpi-today-fallos" class="kpi-val">0</div>
+              <div id="kpi-today-rev" class="kpi-sub">0 revisión · 0 rechazados</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-top">
+                <span class="kpi-label">Total histórico</span>
+                <span class="kpi-icon">∑</span>
               </div>
-              <div class="card">
-                <div class="kpi-label">Cola FIFO / Activo</div>
-                <div class="kpi-val" id="kpiQueue">0</div>
-                <div class="kpi-sub" id="kpiUptime">Uptime: 0s</div>
+              <div id="kpi-total" class="kpi-val">0</div>
+              <div id="kpi-total-anulados" class="kpi-sub">0 anulados acumulados</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-top">
+                <span class="kpi-label">Valor anulado total</span>
+                <span class="kpi-icon dup">\$</span>
+              </div>
+              <div id="kpi-valor-total" class="kpi-val">\$ 0</div>
+              <div id="kpi-aprendizaje-sub" class="kpi-sub">0 reglas activas</div>
+            </div>
+          </div>
+
+          <!-- QR + Groups & Charts -->
+          <div class="grid-panel">
+            <div class="card">
+              <div class="card-head">
+                <h3 class="card-title">Conexión WhatsApp</h3>
+                <span id="qr-updated-label" class="muted" style="font-size: 12px;">—</span>
+              </div>
+              <div id="qr-stage" class="qr-stage">
+                <span class="muted">Esperando estado de WhatsApp...</span>
+              </div>
+              <div id="wa-error-box" class="hidden" style="margin-top: 10px; padding: 10px; border-radius: 9px; background: var(--err-soft); color: var(--err); font-size: 12.5px;"></div>
+              <div style="margin-top: 14px;">
+                <div class="field-label">Grupos monitoreados</div>
+                <div id="groups-list" class="group-list"></div>
               </div>
             </div>
 
-            <div class="split-2">
-              <div class="card">
-                <h3>Por Empresa</h3>
-                <div id="zonaBreakdown" class="muted">Sin registros aún.</div>
+            <div class="stack">
+              <div class="grid-charts">
+                <div class="card">
+                  <div class="card-head">
+                    <h3 class="card-title">Distribución por estado</h3>
+                  </div>
+                  <div id="donut-container" class="donut-wrap"></div>
+                </div>
+
+                <div class="card">
+                  <div class="card-head">
+                    <h3 class="card-title">Actividad últimos 7 días</h3>
+                    <span class="muted" style="font-size: 11.5px;">Anulados vs Fallos</span>
+                  </div>
+                  <div id="barchart-container" class="bar-chart-wrap"></div>
+                </div>
+
+                <div class="card">
+                  <div class="card-head">
+                    <h3 class="card-title">Desglose por Zona</h3>
+                  </div>
+                  <div id="zone-breakdown" class="stack" style="gap: 10px;"></div>
+                </div>
               </div>
+
               <div class="card">
-                <h3>Actividad últimos 7 días</h3>
-                <div id="chart7d" class="chart-bars"></div>
+                <div class="card-head">
+                  <h3 class="card-title">Últimas solicitudes procesadas</h3>
+                  <button id="btn-go-records" class="btn btn-sm">Ver todas →</button>
+                </div>
+                <div class="table-wrap">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Hora</th>
+                        <th>Zona / Grupo</th>
+                        <th>Serie · Número</th>
+                        <th>Motivo</th>
+                        <th>Valor</th>
+                        <th>Estado</th>
+                        <th>Código</th>
+                        <th></th>
+                      </tr>
+                    </thead>
+                    <tbody id="recent-tbody"></tbody>
+                  </table>
+                </div>
               </div>
             </div>
           </div>
-        </div>
+        </section>
 
-        <div class="card">
-          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
-            <h2 style="margin:0;">Últimos registros procesados</h2>
-            <button onclick="switchTab('records')">Ver todos</button>
-          </div>
-          <div class="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Fecha</th><th>Empresa</th><th>Formulario</th><th>Valor</th><th>Estado</th><th>Código</th><th>Solicitante</th><th></th>
-                </tr>
-              </thead>
-              <tbody id="recentTableBody"></tbody>
-            </table>
-          </div>
-        </div>
-      </section>
-
-      <!-- TAB 2: REGISTROS -->
-      <section id="tab-records" class="tab-panel">
-        <div class="card">
-          <div class="toolbar">
-            <input id="recSearch" type="search" placeholder="Buscar formulario, código, solicitante, PDV..." />
-            <select id="recEstado">
-              <option value="">Todos los estados</option>
-              <option value="ANULADO">ANULADO</option>
-              <option value="REVISION_MANUAL">REVISION_MANUAL</option>
-              <option value="RECHAZADO">RECHAZADO</option>
-              <option value="DUPLICADO">DUPLICADO</option>
-              <option value="DRY_RUN">DRY_RUN</option>
-              <option value="IGNORADO">IGNORADO</option>
-              <option value="ERROR">ERROR</option>
-            </select>
-            <select id="recZona">
-              <option value="">Todas las empresas</option>
-              <option value="39628">SERVIRED (39628)</option>
-              <option value="39627">MULTIRED (39627)</option>
-            </select>
-            <button class="primary" onclick="loadRecords(0)">Buscar</button>
-            <button onclick="exportCsv()">Exportar CSV</button>
-            <span id="recTotalInfo" class="muted" style="margin-left:auto;"></span>
-          </div>
-
-          <div class="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>ID</th><th>Fecha</th><th>Empresa</th><th>Formulario</th><th>Valor</th><th>Estado</th><th>Código</th><th>Solicitante</th><th>Observación</th><th></th>
-                </tr>
-              </thead>
-              <tbody id="recordsTableBody"></tbody>
-            </table>
-          </div>
-
-          <div style="display:flex; justify-content:space-between; align-items:center; margin-top:12px;">
-            <button id="btnPrevPage" onclick="changePage(-1)">Anterior</button>
-            <span id="pageLabel" class="muted">Página 1</span>
-            <button id="btnNextPage" onclick="changePage(1)">Siguiente</button>
-          </div>
-        </div>
-      </section>
-
-      <!-- TAB 3: LOGS -->
-      <section id="tab-logs" class="tab-panel">
-        <div class="card">
-          <div class="toolbar">
-            <select id="logLevelFilter" onchange="renderLogs()">
-              <option value="">Todos los niveles</option>
-              <option value="INFO">INFO</option>
-              <option value="WARN">WARN</option>
-              <option value="ERROR">ERROR</option>
-            </select>
-            <select id="logSourceFilter" onchange="renderLogs()">
-              <option value="">Todos los orígenes</option>
-              <option value="wa_bridge">wa_bridge</option>
-              <option value="python">python</option>
-              <option value="dashboard">dashboard</option>
-            </select>
-            <label style="font-size:0.84rem; display:inline-flex; align-items:center; gap:6px;">
-              <input type="checkbox" id="logAutoScroll" checked /> Auto-scroll
-            </label>
-            <button onclick="clearLogsView()">Limpiar vista</button>
-          </div>
-          <div id="logBox" class="log-box"></div>
-        </div>
-      </section>
-
-      <!-- TAB 4: CONFIG Y CATÁLOGO -->
-      <section id="tab-config" class="tab-panel">
-        <div class="split-2">
+        <!-- TAB 2: REGISTROS -->
+        <section id="tab-records" class="tab-section stack hidden">
           <div class="card">
-            <h2>Configuración activa (saneada)</h2>
-            <dl id="configKv" class="kv"></dl>
-          </div>
-          <div class="card">
-            <h2>Catálogo Puntos de Venta</h2>
-            <div class="toolbar">
-              <input id="catSearch" type="search" placeholder="Buscar código o nombre PDV..." />
-              <select id="catZona">
+            <div class="card-head">
+              <h3 class="card-title">Historial de solicitudes</h3>
+              <div class="toolbar">
+                <button id="btn-export-csv" class="btn btn-sm btn-ok">Exportar CSV</button>
+                <button id="btn-refresh-records" class="btn btn-sm">Actualizar</button>
+              </div>
+            </div>
+
+            <div id="status-chips" class="chip-row">
+              <button class="chip active" data-estado="">Todos</button>
+              <button class="chip" data-estado="ANULADO">ANULADO</button>
+              <button class="chip" data-estado="REVISION_MANUAL">REVISION_MANUAL</button>
+              <button class="chip" data-estado="RECHAZADO">RECHAZADO</button>
+              <button class="chip" data-estado="DUPLICADO">DUPLICADO</button>
+              <button class="chip" data-estado="ERROR">ERROR</button>
+              <button class="chip" data-estado="IGNORADO">IGNORADO</button>
+            </div>
+
+            <div class="toolbar" style="margin-bottom: 14px;">
+              <input id="rec-search" class="input" style="max-width: 340px;" placeholder="Buscar serie, número, grupo, código o observación..." />
+              <select id="rec-zona" class="select" style="max-width: 190px;">
                 <option value="">Todas las zonas</option>
-                <option value="39628">SERVIRED (39628)</option>
-                <option value="39627">MULTIRED (39627)</option>
+                <option value="39628">39628 · SERVIRED</option>
+                <option value="39627">39627 · MULTIRED</option>
               </select>
-              <button class="primary" onclick="loadCatalog()">Filtrar</button>
+              <span id="rec-count-label" class="muted" style="margin-left: auto; font-size: 12.5px;">0 registros</span>
             </div>
-            <div class="table-wrap" style="max-height:380px; overflow-y:auto;">
+
+            <div class="table-wrap">
               <table>
                 <thead>
-                  <tr><th>Zona</th><th>Código</th><th>Nombre</th><th>Subzona</th></tr>
+                  <tr>
+                    <th>ID</th>
+                    <th>Fecha</th>
+                    <th>Zona / Grupo</th>
+                    <th>Remitente</th>
+                    <th>Serie · Número</th>
+                    <th>Motivo</th>
+                    <th>Valor</th>
+                    <th>Estado</th>
+                    <th>Código</th>
+                    <th>Detalle</th>
+                    <th></th>
+                  </tr>
                 </thead>
-                <tbody id="catalogTableBody"></tbody>
+                <tbody id="records-tbody"></tbody>
+              </table>
+            </div>
+
+            <div class="toolbar" style="justify-content: space-between; margin-top: 14px;">
+              <button id="btn-prev-page" class="btn btn-sm">← Anterior</button>
+              <span id="page-label" class="muted" style="font-size: 12.5px;">Página 1</span>
+              <button id="btn-next-page" class="btn btn-sm">Siguiente →</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB 3: LOGS -->
+        <section id="tab-logs" class="tab-section stack hidden">
+          <div class="card">
+            <div class="card-head">
+              <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+                <h3 class="card-title">Logs en tiempo real</h3>
+                <span id="log-warn-badge" class="pill pill-warn">WARN: 0</span>
+                <span id="log-err-badge" class="pill pill-err">ERROR: 0</span>
+              </div>
+              <div class="toolbar">
+                <label style="display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; cursor: pointer;">
+                  <input id="log-autoscroll" type="checkbox" checked /> Auto-scroll
+                </label>
+                <button id="btn-download-logs" class="btn btn-sm">Descargar .txt</button>
+                <button id="btn-clear-logs" class="btn btn-sm">Limpiar vista</button>
+              </div>
+            </div>
+
+            <div class="toolbar" style="margin-bottom: 12px;">
+              <input id="log-search" class="input" style="max-width: 320px;" placeholder="Filtrar texto en logs..." />
+              <select id="log-level" class="select" style="max-width: 150px;">
+                <option value="">Todos niveles</option>
+                <option value="INFO">INFO</option>
+                <option value="WARN">WARN</option>
+                <option value="ERROR">ERROR</option>
+              </select>
+              <select id="log-source" class="select" style="max-width: 150px;">
+                <option value="">Todo origen</option>
+                <option value="WA">WA</option>
+                <option value="BOT">BOT</option>
+                <option value="WEB">WEB</option>
+              </select>
+            </div>
+
+            <div id="log-console" class="log-console"></div>
+          </div>
+        </section>
+
+        <!-- TAB 4: APRENDIZAJE -->
+        <section id="tab-learning" class="tab-section stack hidden">
+          <div class="grid-4">
+            <div class="kpi-card">
+              <div class="kpi-top"><span class="kpi-label">Reglas activas</span><span class="kpi-icon ok">✓</span></div>
+              <div id="lrn-kpi-active" class="kpi-val">0</div>
+              <div id="lrn-kpi-total" class="kpi-sub">0 registradas</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-top"><span class="kpi-label">Aciertos aplicados</span><span class="kpi-icon">⚡</span></div>
+              <div id="lrn-kpi-hits" class="kpi-val">0</div>
+              <div class="kpi-sub">Veces reutilizadas automáticamente</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-top"><span class="kpi-label">Auto-aprendidas</span><span class="kpi-icon dup">🤖</span></div>
+              <div id="lrn-kpi-auto" class="kpi-val">0</div>
+              <div class="kpi-sub">Capturadas desde casos exitosos</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-top"><span class="kpi-label">Manuales</span><span class="kpi-icon warn">✎</span></div>
+              <div id="lrn-kpi-manual" class="kpi-val">0</div>
+              <div class="kpi-sub">Reglas enseñadas por ti</div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h3 class="card-title">Enseñar nueva regla al bot</h3>
+              <span class="muted" style="font-size: 12px;">Se guarda en SQLite persistente y aplica en el siguiente mensaje</span>
+            </div>
+            <form id="learning-form" class="stack" style="gap: 12px;">
+              <div class="grid-4">
+                <div>
+                  <label class="field-label" for="lrn-tipo">Tipo de regla</label>
+                  <select id="lrn-tipo" class="select">
+                    <option value="instruccion">Instrucción para Gemini (texto libre)</option>
+                    <option value="motivo_patron">Palabra clave → Motivo y Nota</option>
+                    <option value="pdv_alias">Alias PDV → Código oficial</option>
+                    <option value="ignorar_patron">Ignorar foto con texto</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="field-label" for="lrn-zona">Zona</label>
+                  <select id="lrn-zona" class="select">
+                    <option value="">Ambas zonas</option>
+                    <option value="39628">39628 · SERVIRED</option>
+                    <option value="39627">39627 · MULTIRED</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="field-label" for="lrn-patron">Patrón / Texto detectado</label>
+                  <input id="lrn-patron" class="input" placeholder="Ej: quincenazo blanco, sin tinta..." required />
+                </div>
+                <div>
+                  <label class="field-label" for="lrn-etiqueta">Etiqueta / Nota</label>
+                  <input id="lrn-etiqueta" class="input" placeholder="Descripción corta opcional" />
+                </div>
+              </div>
+
+              <div id="lrn-target-text-wrap">
+                <label class="field-label" for="lrn-valor-text">Valor objetivo / Instrucción</label>
+                <input id="lrn-valor-text" class="input" list="pdv-catalog-datalist" placeholder="Ej: Para quincenazo de 2 líneas usar formato..." />
+                <datalist id="pdv-catalog-datalist"></datalist>
+              </div>
+
+              <div id="lrn-target-motivo-wrap" class="grid-2 hidden">
+                <div>
+                  <label class="field-label" for="lrn-motivo">Motivo destino</label>
+                  <select id="lrn-motivo" class="select"></select>
+                </div>
+                <div>
+                  <label class="field-label" for="lrn-nota">Nota destino</label>
+                  <select id="lrn-nota" class="select"></select>
+                </div>
+              </div>
+
+              <div style="display: flex; justify-content: flex-end;">
+                <button type="submit" class="btn btn-primary">Guardar regla de aprendizaje</button>
+              </div>
+            </form>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h3 class="card-title">Reglas aprendidas</h3>
+              <div class="toolbar">
+                <select id="lrn-filter-tipo" class="select" style="max-width: 190px;">
+                  <option value="">Todos los tipos</option>
+                  <option value="instruccion">instruccion</option>
+                  <option value="motivo_patron">motivo_patron</option>
+                  <option value="pdv_alias">pdv_alias</option>
+                  <option value="ignorar_patron">ignorar_patron</option>
+                </select>
+                <select id="lrn-filter-zona" class="select" style="max-width: 170px;">
+                  <option value="">Todas las zonas</option>
+                  <option value="39628">39628 · SERVIRED</option>
+                  <option value="39627">39627 · MULTIRED</option>
+                </select>
+                <button id="btn-refresh-learning" class="btn btn-sm">Actualizar</button>
+              </div>
+            </div>
+
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>ID</th>
+                    <th>Tipo</th>
+                    <th>Origen</th>
+                    <th>Zona</th>
+                    <th>Patrón</th>
+                    <th>Valor objetivo</th>
+                    <th>Usos</th>
+                    <th>Estado</th>
+                    <th>Acciones</th>
+                  </tr>
+                </thead>
+                <tbody id="learning-tbody"></tbody>
               </table>
             </div>
           </div>
-        </div>
-      </section>
+        </section>
 
-      <!-- TAB 5: APRENDIZAJE -->
-      <section id="tab-learning" class="tab-panel">
-        <div class="grid-kpis">
+        <!-- TAB 5: CONFIG Y PDV -->
+        <section id="tab-config" class="tab-section stack hidden">
           <div class="card">
-            <div class="kpi-label">Reglas Activas</div>
-            <div class="kpi-val" id="learnActive">0</div>
-            <div class="kpi-sub" id="learnTotal">Total registradas: 0</div>
+            <div class="card-head">
+              <h3 class="card-title">Configuración activa (sanitizada)</h3>
+            </div>
+            <dl id="config-dl" class="kv-list"></dl>
           </div>
-          <div class="card">
-            <div class="kpi-label">Auto-Aprendidas</div>
-            <div class="kpi-val" id="learnAuto">0</div>
-            <div class="kpi-sub">Desde casos reales validados</div>
-          </div>
-          <div class="card">
-            <div class="kpi-label">Enseñadas (Manual)</div>
-            <div class="kpi-val" id="learnManual">0</div>
-            <div class="kpi-sub">Prioridad sobre reglas automáticas</div>
-          </div>
-          <div class="card">
-            <div class="kpi-label">Veces Aplicadas</div>
-            <div class="kpi-val" id="learnHits">0</div>
-            <div class="kpi-sub">Aciertos reutilizados</div>
-          </div>
-        </div>
 
-        <div class="card" style="margin-bottom:16px;">
-          <h2>Enseñar nueva regla al bot</h2>
-          <form id="learnForm" class="toolbar" onsubmit="submitLearningForm(event)">
-            <select id="learnTipo" onchange="updateLearnFormFields()">
-              <option value="instruccion">Instrucción para Gemini Vision</option>
-              <option value="motivo_patron">Patrón de texto → Motivo y Causal</option>
-              <option value="pdv_alias">Alias de Punto de Venta → Código PDV</option>
-              <option value="ignorar_patron">Patrón para Ignorar (no anulación)</option>
-            </select>
-            <select id="learnZona">
-              <option value="">Ambas empresas</option>
-              <option value="39628">SERVIRED (39628)</option>
-              <option value="39627">MULTIRED (39627)</option>
-            </select>
-            <input id="learnPatron" type="text" required placeholder="Texto o palabra clave que envía la asesora" style="flex:1; min-width:220px;" />
-            <input id="learnValorText" type="text" placeholder="Regla / Código PDV oficial" style="flex:1; min-width:220px;" />
-            <select id="learnMotivo" style="display:none;">
-              <option value="NO IMPRESO">NO IMPRESO</option>
-              <option value="MAL IMPRESO">MAL IMPRESO</option>
-              <option value="BIEN IMPRESO">BIEN IMPRESO</option>
-              <option value="EN BLANCO">EN BLANCO</option>
-              <option value="PROMOCIONAL">PROMOCIONAL</option>
-            </select>
-            <select id="learnNota" style="display:none;">
-              <option value="No imprimio la serie">No imprimio la serie</option>
-              <option value="Impresion incompleta (termino de rollo)">Impresion incompleta (termino de rollo)</option>
-              <option value="Informacion remontada">Informacion remontada</option>
-              <option value="Informacion incompleta">Informacion incompleta</option>
-              <option value="Error en el valor del formulario">Error en el valor del formulario</option>
-              <option value="Error en el numero de serie">Error en el numero de serie</option>
-              <option value="Error en la loteria">Error en la loteria</option>
-              <option value="Formulario impreso en papel blanco">Formulario impreso en papel blanco</option>
-              <option value="Serie ilegible">Serie ilegible</option>
-              <option value="Formulario cortado o danado">Formulario cortado o danado</option>
-              <option value="Formulario no llego fisico">Formulario no llego fisico</option>
-              <option value="Impreso en lapiz">Impreso en lapiz</option>
-              <option value="Otros">Otros</option>
-            </select>
-            <input id="learnEtiqueta" type="text" placeholder="Etiqueta opcional" style="min-width:140px;" />
-            <button type="submit" class="primary">Guardar enseñanza</button>
-          </form>
-        </div>
-
-        <div class="card">
-          <div class="toolbar">
-            <h2 style="margin:0; margin-right:auto;">Memoria aprendida</h2>
-            <select id="learnFilterTipo" onchange="loadLearning()">
-              <option value="">Todos los tipos</option>
-              <option value="instruccion">Instrucción</option>
-              <option value="motivo_patron">Motivo / Causal</option>
-              <option value="pdv_alias">Alias PDV</option>
-              <option value="ignorar_patron">Ignorar</option>
-            </select>
-            <select id="learnFilterZona" onchange="loadLearning()">
-              <option value="">Todas las empresas</option>
-              <option value="39628">SERVIRED (39628)</option>
-              <option value="39627">MULTIRED (39627)</option>
-            </select>
-            <button onclick="loadLearning()">Actualizar</button>
+          <div class="card">
+            <div class="card-head">
+              <h3 class="card-title">Catálogo de Puntos de Venta (PDV)</h3>
+              <div class="toolbar">
+                <input id="cat-search" class="input" style="max-width: 280px;" placeholder="Buscar código, nombre o subzona..." />
+                <select id="cat-zona" class="select" style="max-width: 170px;">
+                  <option value="">Todas las zonas</option>
+                  <option value="39628">39628 · SERVIRED</option>
+                  <option value="39627">39627 · MULTIRED</option>
+                </select>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Zona</th>
+                    <th>Código PDV</th>
+                    <th>Nombre PDV</th>
+                    <th>Subzona</th>
+                    <th>Dirección</th>
+                  </tr>
+                </thead>
+                <tbody id="catalog-tbody"></tbody>
+              </table>
+            </div>
           </div>
-          <div class="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>ID</th><th>Tipo</th><th>Origen</th><th>Empresa</th><th>Patrón</th><th>Valor / Regla</th><th>Usos</th><th>Estado</th><th>Acciones</th>
-                </tr>
-              </thead>
-              <tbody id="learningTableBody"></tbody>
-            </table>
-          </div>
-        </div>
-      </section>
-    </main>
-  </div>
-
-  <!-- MODAL DETALLE -->
-  <div id="detailModal" class="modal-backdrop" onclick="if (event.target === this) closeModal()">
-    <div class="modal">
-      <div class="modal-head">
-        <h2 id="modalTitle" style="margin:0;">Detalle de solicitud</h2>
-        <button onclick="closeModal()">Cerrar</button>
-      </div>
-      <div id="modalBody" class="detail-grid"></div>
+        </section>
+      </main>
     </div>
   </div>
 
-  <div id="toast" class="toast"></div>
+  <!-- Record Detail Modal -->
+  <div id="detail-modal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="card-head">
+        <h3 id="modal-title" class="card-title">Detalle de solicitud</h3>
+        <button id="btn-close-modal" class="btn btn-sm">Cerrar ✕</button>
+      </div>
+      <div id="modal-body"></div>
+    </div>
+  </div>
+
+  <!-- Photo Lightbox -->
+  <div id="photo-lightbox" class="lightbox hidden">
+    <img id="lightbox-img" src="" alt="Foto ampliada" />
+    <p class="muted" style="margin-top: 12px; color: #cbd5e1;">Haz clic en cualquier lugar o presiona ESC para cerrar</p>
+  </div>
+
+  <!-- Toast stack -->
+  <div id="toast-stack" class="toast-stack"></div>
 
   <script>
-    const ZONA_MAP = { '39628': 'SERVIRED', '39627': 'MULTIRED' };
-    const STATUS_LABELS = {
-      starting: ['Iniciando...', ''],
-      qr: ['Esperando QR', 'qr'],
-      authenticated: ['Autenticado', ''],
-      ready: ['Conectado', 'ready'],
-      paused: ['Pausado', 'paused'],
-      disconnected: ['Desconectado', 'disconnected'],
-      auth_failure: ['Error Auth', 'error'],
-      error: ['Error', 'error'],
+    const VALID_MOTIVOS = ["NO IMPRESO", "MAL IMPRESO", "BIEN IMPRESO", "EN BLANCO", "PROMOCIONAL"];
+    const VALID_NOTAS = [
+      "No imprimio la serie",
+      "Impresion incompleta (termino de rollo)",
+      "Informacion remontada",
+      "Informacion incompleta",
+      "Error en el valor del formulario",
+      "Error en el numero de serie",
+      "Error en la loteria",
+      "Formulario impreso en papel blanco",
+      "Serie ilegible",
+      "Formulario cortado o danado",
+      "Formulario no llego fisico",
+      "Impreso en lapiz",
+      "Otros"
+    ];
+
+    const state = {
+      activeTab: "panel",
+      status: null,
+      stats: null,
+      recordsOffset: 0,
+      recordsLimit: 25,
+      recordsTotal: 0,
+      recordsEstado: "",
+      logs: [],
+      catalogCache: null,
+      sse: null
     };
 
-    let currentStatus = null;
-    let eventSource = null;
-    let logEntries = [];
-    let currentOffset = 0;
-    const pageLimit = 30;
-    let lastTotalRecords = 0;
+    const $ = (id) => document.getElementById(id);
 
-    function escapeHtml(value) {
-      return String(value === null || value === undefined ? '' : value)
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#39;');
+    function escapeHtml(val) {
+      return String(val == null ? "" : val)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
     }
 
-    function formatMoney(val) {
-      if (val === null || val === undefined || val === '') return 'N/D';
-      const num = Number(val);
-      if (!Number.isFinite(num)) return String(val);
-      return '$' + Math.round(num).toLocaleString('es-CO');
+    function formatMoney(v) {
+      const n = Number(v || 0);
+      return "$ " + (Number.isFinite(n) ? n.toLocaleString("es-CO") : "0");
     }
 
     function formatUptime(sec) {
       const s = Math.max(0, Number(sec || 0));
       const h = Math.floor(s / 3600);
       const m = Math.floor((s % 3600) / 60);
-      const r = s % 60;
-      if (h > 0) return `${h}h ${m}m`;
-      if (m > 0) return `${m}m ${r}s`;
-      return `${r}s`;
+      const rem = Math.floor(s % 60);
+      if (h > 0) return h + "h " + m + "m";
+      if (m > 0) return m + "m " + rem + "s";
+      return rem + "s";
     }
 
-    function showToast(msg) {
-      const el = document.getElementById('toast');
+    function formatShortTime(iso) {
+      if (!iso) return "—";
+      const d = new Date(iso);
+      if (isNaN(d.getTime())) return String(iso).slice(11, 19) || String(iso);
+      return d.toLocaleTimeString("es-CO", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    }
+
+    function formatDateTime(iso) {
+      if (!iso) return "—";
+      const d = new Date(iso);
+      if (isNaN(d.getTime())) return String(iso);
+      return d.toLocaleString("es-CO");
+    }
+
+    function toast(msg, kind = "info") {
+      const box = $("toast-stack");
+      const el = document.createElement("div");
+      el.className = "toast " + kind;
       el.textContent = msg;
-      el.classList.add('show');
-      setTimeout(() => el.classList.remove('show'), 3200);
+      box.appendChild(el);
+      setTimeout(() => { el.remove(); }, 3400);
     }
 
-    async function apiFetch(url, opts = {}) {
-      const resp = await fetch(url, opts);
-      if (resp.status === 401) {
-        showLogin(true);
-        throw new Error('Sesión expirada');
+    function copyText(text) {
+      if (!text) return;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(() => toast("Código copiado: " + text, "ok")).catch(() => fallbackCopy(text));
+      } else {
+        fallbackCopy(text);
       }
-      const ct = resp.headers.get('content-type') || '';
-      if (ct.includes('application/json')) {
-        const data = await resp.json();
-        if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`);
-        return data;
+    }
+
+    function fallbackCopy(text) {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand("copy"); toast("Copiado: " + text, "ok"); } catch (_) {}
+      ta.remove();
+    }
+
+    function estadoPillHtml(estado) {
+      const e = String(estado || "").toUpperCase();
+      let cls = "pill-muted";
+      if (e === "ANULADO") cls = "pill-ok";
+      else if (e === "REVISION_MANUAL" || e === "DRY_RUN") cls = "pill-warn";
+      else if (e === "RECHAZADO" || e === "ERROR") cls = "pill-err";
+      else if (e === "DUPLICADO") cls = "pill-dup";
+      return `<span class="pill ${cls}">${escapeHtml(e || "—")}</span>`;
+    }
+
+    function zonaLabel(zona) {
+      if (String(zona) === "39628") return "39628 · SERVIRED";
+      if (String(zona) === "39627") return "39627 · MULTIRED";
+      return zona ? String(zona) : "Ambas";
+    }
+
+    async function api(url, opts = {}) {
+      const res = await fetch(url, {
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json", ...(opts.headers || {}) },
+        ...opts
+      });
+      if (res.status === 401) {
+        showLogin();
+        throw new Error("Sesión expirada");
       }
-      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-      return resp;
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || "Error HTTP " + res.status);
+      }
+      return data;
     }
 
-    function showLogin(show) {
-      document.getElementById('loginScreen').classList.toggle('open', show);
-      document.getElementById('appShell').style.display = show ? 'none' : 'block';
+    // Theme & Sidebar
+    function applyTheme(theme) {
+      const t = theme === "light" ? "light" : "dark";
+      document.documentElement.setAttribute("data-theme", t);
+      localStorage.setItem("bot_theme", t);
+      $("btn-theme").textContent = t === "dark" ? "☀ Claro" : "🌙 Oscuro";
     }
 
-    document.getElementById('loginForm').addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const errEl = document.getElementById('loginError');
-      errEl.textContent = '';
+    function initThemeAndSidebar() {
+      applyTheme(localStorage.getItem("bot_theme") || "dark");
+      if (localStorage.getItem("bot_sidebar_collapsed") === "1") {
+        document.body.classList.add("sidebar-collapsed");
+      }
+      $("btn-theme").addEventListener("click", () => {
+        const cur = document.documentElement.getAttribute("data-theme");
+        applyTheme(cur === "dark" ? "light" : "dark");
+      });
+      $("btn-collapse-sidebar").addEventListener("click", () => {
+        document.body.classList.toggle("sidebar-collapsed");
+        localStorage.setItem("bot_sidebar_collapsed", document.body.classList.contains("sidebar-collapsed") ? "1" : "0");
+      });
+      $("btn-mobile-menu").addEventListener("click", () => document.body.classList.add("sidebar-open"));
+      $("sidebar-backdrop").addEventListener("click", () => document.body.classList.remove("sidebar-open"));
+    }
+
+    // Tabs
+    const TAB_TITLES = {
+      panel: "Panel y Conexión WhatsApp",
+      records: "Registros de Anulaciones",
+      logs: "Logs en Vivo del Sistema",
+      learning: "Aprendizaje Continuo y Reglas",
+      config: "Configuración y Catálogo PDV"
+    };
+
+    function switchTab(tab) {
+      state.activeTab = tab;
+      document.body.classList.remove("sidebar-open");
+      document.querySelectorAll(".nav-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
+      document.querySelectorAll(".tab-section").forEach((s) => s.classList.toggle("hidden", s.id !== "tab-" + tab));
+      $("topbar-title").textContent = TAB_TITLES[tab] || "Panel";
+      if (tab === "records") loadRecords();
+      if (tab === "learning") { loadLearning(); ensureCatalogCache(); }
+      if (tab === "config") { renderConfig(); loadCatalog(); }
+      if (tab === "logs") renderLogs();
+    }
+
+    // Auth & Boot
+    function showLogin() {
+      if (state.sse) { state.sse.close(); state.sse = null; }
+      $("app-view").classList.add("hidden");
+      $("login-view").classList.remove("hidden");
+    }
+
+    async function boot() {
       try {
-        const password = document.getElementById('loginPassword').value;
-        await apiFetch('/api/login', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ password }),
-        });
-        document.getElementById('loginPassword').value = '';
-        await bootstrapApp();
+        const me = await fetch("/api/auth/me", { credentials: "same-origin" }).then((r) => r.json());
+        $("btn-logout-panel").classList.toggle("hidden", !me.auth_required);
+        if (me.auth_required && !me.authenticated) {
+          showLogin();
+          return;
+        }
+        $("login-view").classList.add("hidden");
+        $("app-view").classList.remove("hidden");
+        await Promise.all([loadStatus(), loadStats(), loadLogs(), loadRecords(), loadLearningSummaryBadge()]);
+        connectSSE();
       } catch (err) {
-        errEl.textContent = err.message;
+        toast("Error iniciando panel: " + err.message, "err");
       }
-    });
-
-    async function logoutAuth() {
-      await fetch('/api/logout', { method: 'POST' });
-      if (eventSource) {
-        eventSource.close();
-        eventSource = null;
-      }
-      showLogin(true);
     }
 
-    function switchTab(tabName) {
-      document.querySelectorAll('.tab-btn').forEach((btn) => {
-        btn.classList.toggle('active', btn.dataset.tab === tabName);
-      });
-      document.querySelectorAll('.tab-panel').forEach((panel) => {
-        panel.classList.toggle('active', panel.id === `tab-${tabName}`);
-      });
-      if (tabName === 'records') loadRecords(currentOffset);
-      if (tabName === 'learning') loadLearning();
-      if (tabName === 'config') loadCatalog();
+    // Status & QR
+    async function loadStatus() {
+      const st = await api("/api/status");
+      renderStatus(st);
     }
 
     function renderStatus(st) {
-      currentStatus = st;
-      const effectiveKey = st.paused && st.status === 'ready' ? 'paused' : (st.status || 'starting');
-      const [label, cls] = STATUS_LABELS[effectiveKey] || [effectiveKey, ''];
+      state.status = st;
+      if (!st) return;
 
-      const pill = document.getElementById('statusPill');
-      pill.className = `pill ${cls}`;
-      document.getElementById('statusText').textContent = label;
+      const s = String(st.status || "starting").toLowerCase();
+      const pill = $("wa-status-pill");
+      let cls = "pill-muted";
+      let label = s;
+      if (st.paused) { cls = "pill-warn"; label = "Pausado (" + s + ")"; }
+      else if (s === "ready") { cls = "pill-ok"; label = "WhatsApp Listo"; }
+      else if (s === "qr") { cls = "pill-warn pulse"; label = "Esperando QR"; }
+      else if (s === "authenticated" || s === "starting") { cls = "pill-info pulse"; label = s === "authenticated" ? "Autenticado" : "Iniciando"; }
+      else if (s === "disconnected" || s === "auth_failure" || s === "error") { cls = "pill-err"; label = "Desconectado"; }
+      pill.className = "pill " + cls;
+      pill.innerHTML = `<span class="dot"></span><span>${escapeHtml(label)}</span>`;
 
       const cfg = st.config || {};
-      const modePill = document.getElementById('modePill');
-      if (cfg.dry_run) {
-        modePill.className = 'pill dry';
-        modePill.textContent = 'MODO SIMULACIÓN (DRY_RUN)';
+      const modePill = $("mode-pill");
+      const modeText = (cfg.backend_mode || "DIRECT_DB") + (cfg.dry_run ? " · DRY_RUN" : " · PRODUCCIÓN");
+      modePill.className = "pill " + (cfg.dry_run ? "pill-warn" : "pill-info");
+      modePill.textContent = modeText;
+
+      $("uptime-label").textContent = formatUptime(st.uptime_sec);
+      $("btn-pause-resume").textContent = st.paused ? "Reanudar" : "Pausar";
+      $("btn-pause-resume").className = "btn btn-sm " + (st.paused ? "btn-ok" : "btn-warn");
+
+      // Processing banner
+      const banner = $("processing-banner");
+      if (st.current_item || (st.queue_length || 0) > 0) {
+        banner.classList.remove("hidden");
+        const cur = st.current_item || {};
+        $("processing-title").textContent = cur.grupo ? `Procesando foto de ${cur.grupo}` : "Procesando cola de mensajes...";
+        $("processing-sub").textContent = [cur.zona ? zonaLabel(cur.zona) : "", cur.remitente || ""].filter(Boolean).join(" · ");
+        $("queue-pill").textContent = "Cola: " + (st.queue_length || 0);
       } else {
-        modePill.className = 'pill prod';
-        modePill.textContent = 'PRODUCCIÓN (REALES)';
+        banner.classList.add("hidden");
       }
 
-      const btnPause = document.getElementById('btnPause');
-      btnPause.textContent = st.paused ? 'Reanudar cola' : 'Pausar cola';
-
-      document.getElementById('btnLogoutAuth').style.display = cfg.auth_enabled ? 'inline-flex' : 'none';
-      document.getElementById('kpiQueue').textContent = String(st.queue_length || 0);
-      document.getElementById('kpiUptime').textContent = `Activo: ${formatUptime(st.uptime_sec)}`;
-
-      const qrTitle = document.getElementById('qrTitle');
-      const qrContent = document.getElementById('qrContent');
-
+      // QR stage
+      const qrStage = $("qr-stage");
+      $("qr-updated-label").textContent = st.qr_updated_at ? "Actualizado: " + formatShortTime(st.qr_updated_at) : "—";
       if (st.qr_svg) {
-        qrTitle.textContent = 'Escanea este código QR';
-        qrContent.innerHTML =
-          `<div class="qr-frame">${st.qr_svg}</div>` +
-          `<div class="muted" style="font-size:0.82rem;">WhatsApp &rarr; Dispositivos vinculados &rarr; Vincular dispositivo</div>`;
-      } else if (st.status === 'ready') {
-        qrTitle.textContent = 'WhatsApp Conectado';
-        const groupsHtml = (st.monitored_groups || []).length
-          ? (st.monitored_groups || [])
-              .map((g) => `<span class="pill ready" style="margin:3px;">${escapeHtml(g.name)} (${escapeHtml(g.zona)})</span>`)
-              .join('')
-          : '<span class="muted">Sincronizando grupos...</span>';
-        const currentHtml = st.current_item
-          ? `<div style="margin-top:10px; font-size:0.82rem;">Procesando: <strong>${escapeHtml(st.current_item.grupo)}</strong> (${escapeHtml(st.current_item.remitente || '')})</div>`
-          : `<div class="muted" style="margin-top:10px; font-size:0.82rem;">En espera de nuevas fotos...</div>`;
-        qrContent.innerHTML = `<div>${groupsHtml}</div>${currentHtml}`;
+        qrStage.innerHTML = st.qr_svg;
+      } else if (s === "ready" || s === "authenticated") {
+        qrStage.innerHTML = `
+          <div class="qr-connected">
+            <div class="qr-connected-badge">
+              <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="20 6 9 17 4 12"/></svg>
+            </div>
+            <div style="font-weight: 700; font-size: 15px;">Sesión vinculada</div>
+            <div style="font-size: 12.5px; color: #475569; margin-top: 4px;">WhatsApp Web conectado y escuchando grupos</div>
+          </div>`;
       } else {
-        qrTitle.textContent = 'Estado de WhatsApp';
-        const extra = st.last_error ? `<div style="color:#fca5a5; margin-top:8px;">${escapeHtml(st.last_error)}</div>` : '';
-        qrContent.innerHTML = `<div>${escapeHtml(label)}</div>${extra}`;
+        qrStage.innerHTML = `<span class="muted">Estado actual: ${escapeHtml(s)}. Esperando código QR...</span>`;
       }
 
-      renderConfig(cfg);
+      const errBox = $("wa-error-box");
+      if (st.last_error) {
+        errBox.classList.remove("hidden");
+        errBox.textContent = "Último error: " + st.last_error;
+      } else {
+        errBox.classList.add("hidden");
+      }
+
+      // Monitored groups
+      const groupsEl = $("groups-list");
+      const groups = Array.isArray(st.monitored_groups) ? st.monitored_groups : [];
+      if (!groups.length) {
+        groupsEl.innerHTML = `<div class="muted" style="font-size: 12.5px;">Sin grupos resueltos todavía</div>`;
+      } else {
+        groupsEl.innerHTML = groups.map((g) => `
+          <div class="group-item">
+            <span style="font-weight: 600;">${escapeHtml(g.name)}</span>
+            <span class="pill pill-info">${escapeHtml(zonaLabel(g.zona))}</span>
+          </div>`).join("");
+      }
+
+      if (state.activeTab === "config") renderConfig();
     }
 
-    function renderConfig(cfg) {
-      const rows = [
-        ['Modo operación', cfg.dry_run ? 'Simulación (DRY_RUN)' : 'Producción real'],
-        ['Backend', cfg.backend_mode === 'db' ? 'Oracle + MySQL directo' : 'Web Control Anulados'],
-        ['Usuario registro', cfg.bot_db_user_label || 'BOT_ANULADOS'],
-        ['Modelo Gemini', cfg.gemini_model || '-'],
-        ['Confianza mínima', String(cfg.min_confidence ?? '-')],
-        ['Validar precio exacto', cfg.require_price_match ? `Sí (tolerancia ${cfg.price_tolerance_cop})` : 'No'],
-        ['Alertas privadas', cfg.wa_alert_phone || 'Desactivadas'],
-        ['Fotos propias', cfg.wa_process_own_photos ? 'Sí' : 'No'],
-        ['Catch-up al iniciar', `${cfg.wa_process_last_on_start || 0} últimas fotos`],
-        ['Grupos configurados', Object.entries(cfg.wa_groups || {}).map(([n, z]) => `${n} (${z})`).join(', ') || '-'],
-      ];
-      document.getElementById('configKv').innerHTML = rows
-        .map(([k, v]) => `<dt>${escapeHtml(k)}</dt><dd>${escapeHtml(v)}</dd>`)
-        .join('');
+    // Stats & SVG Charts
+    async function loadStats() {
+      const stats = await api("/api/stats");
+      state.stats = stats;
+      renderStats(stats);
     }
 
     function renderStats(stats) {
-      const byEstado = stats.by_estado || {};
-      const todayEstado = stats.today_by_estado || {};
+      if (!stats) return;
+      const tBy = stats.today_by_estado || {};
+      const todayAnulados = Number(tBy.ANULADO || 0);
+      const todayRev = Number(tBy.REVISION_MANUAL || 0);
+      const todayRech = Number(tBy.RECHAZADO || 0);
+      const todayErr = Number(tBy.ERROR || 0);
+      const todayTotal = Number(stats.today_total || 0);
+      const rate = todayTotal > 0 ? Math.round((todayAnulados / todayTotal) * 100) : 0;
 
-      const anuladosHoy = todayEstado.ANULADO || 0;
-      const anuladosTotal = byEstado.ANULADO || 0;
-      const fallosHoy = (todayEstado.REVISION_MANUAL || 0) + (todayEstado.RECHAZADO || 0) + (todayEstado.ERROR || 0);
-      const fallosTotal = (byEstado.REVISION_MANUAL || 0) + (byEstado.RECHAZADO || 0) + (byEstado.ERROR || 0);
+      $("kpi-today-anulados").textContent = todayAnulados;
+      $("kpi-today-valor").textContent = `${formatMoney(stats.valor_anulado_hoy)} · Éxito: ${rate}%`;
+      $("kpi-today-fallos").textContent = todayRev + todayRech + todayErr;
+      $("kpi-today-rev").textContent = `${todayRev} revisión · ${todayRech} rechazados · ${todayErr} error`;
+      $("kpi-total").textContent = Number(stats.total || 0).toLocaleString("es-CO");
+      $("nav-records-count").textContent = Number(stats.total || 0);
+      const totalAnulados = Number((stats.by_estado || {}).ANULADO || 0);
+      $("kpi-total-anulados").textContent = `${totalAnulados.toLocaleString("es-CO")} anulados acumulados`;
+      $("kpi-valor-total").textContent = formatMoney(stats.valor_anulado_total);
 
-      document.getElementById('kpiAnuladosHoy').textContent = String(anuladosHoy);
-      document.getElementById('kpiAnuladosTotal').textContent = `Total histórico: ${anuladosTotal} (de ${stats.total || 0} eventos)`;
-      document.getElementById('kpiValorHoy').textContent = formatMoney(stats.valor_anulado_hoy || 0);
-      document.getElementById('kpiValorTotal').textContent = `Histórico: ${formatMoney(stats.valor_anulado_total || 0)}`;
-      document.getElementById('kpiFallosHoy').textContent = String(fallosHoy);
-      document.getElementById('kpiFallosTotal').textContent = `Histórico: ${fallosTotal}`;
-
-      const byZona = stats.by_zona || {};
-      const zonaHtml = ['39628', '39627'].map((z) => {
-        const info = byZona[z] || { total: 0, anulados: 0, valor_anulado: 0 };
-        return (
-          `<div style="display:flex; justify-content:space-between; padding:6px 0; border-bottom:1px solid var(--border);">` +
-          `<span><strong>${escapeHtml(ZONA_MAP[z] || z)}</strong> <span class="muted">(${z})</span></span>` +
-          `<span>${info.anulados} anulados / ${info.total} total &middot; ${formatMoney(info.valor_anulado)}</span>` +
-          `</div>`
-        );
-      }).join('');
-      document.getElementById('zonaBreakdown').innerHTML = zonaHtml;
-
-      const daily = stats.daily_7d || [];
-      const maxVal = Math.max(1, ...daily.map((d) => d.total || 0));
-      document.getElementById('chart7d').innerHTML = daily.map((d) => {
-        const okH = Math.round(((d.anulados || 0) / maxVal) * 100);
-        const failH = Math.round(((d.fallos || 0) / maxVal) * 100);
-        const label = (d.day || '').slice(5);
-        return (
-          `<div class="bar-col" title="${escapeHtml(d.day)}: ${d.anulados} anulados, ${d.fallos} fallos (${d.total} total)">` +
-          `<div class="bar-num">${d.total || 0}</div>` +
-          `<div class="bar-stack" style="height:${Math.max(4, Math.round(((d.total || 0) / maxVal) * 100))}%">` +
-          `<div class="bar-ok" style="height:${okH ? Math.max(15, okH) : 0}%"></div>` +
-          `<div class="bar-fail" style="height:${failH ? Math.max(15, failH) : 0}%"></div>` +
-          `</div>` +
-          `<div class="bar-lbl">${escapeHtml(label)}</div>` +
-          `</div>`
-        );
-      }).join('');
+      renderDonutChart(stats.by_estado || {}, Number(stats.total || 0));
+      renderBarChart7d(stats.daily_7d || []);
+      renderZoneBreakdown(stats.by_zona || {});
     }
 
-    function renderRecordRows(items, targetId, compact = false) {
-      const tbody = document.getElementById(targetId);
-      if (!items || items.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="${compact ? 8 : 10}" class="muted">No hay registros para mostrar.</td></tr>`;
+    function renderDonutChart(byEstado, total) {
+      const segments = [
+        { key: "ANULADO", label: "Anulados", color: "#10b981" },
+        { key: "REVISION_MANUAL", label: "Revisión", color: "#f59e0b" },
+        { key: "RECHAZADO", label: "Rechazados", color: "#ef4444" },
+        { key: "DUPLICADO", label: "Duplicados", color: "#8b5cf6" },
+        { key: "ERROR", label: "Error", color: "#f43f5e" }
+      ];
+      const sum = segments.reduce((acc, s) => acc + Number(byEstado[s.key] || 0), 0);
+      const r = 46;
+      const c = 2 * Math.PI * r;
+      let offset = 0;
+
+      const circles = sum > 0 ? segments.map((s) => {
+        const val = Number(byEstado[s.key] || 0);
+        if (!val) return "";
+        const len = (val / sum) * c;
+        const el = `<circle cx="60" cy="60" r="${r}" fill="transparent" stroke="${s.color}" stroke-width="15" stroke-dasharray="${len.toFixed(2)} ${c.toFixed(2)}" stroke-dashoffset="${(-offset).toFixed(2)}" transform="rotate(-90 60 60)"/>`;
+        offset += len;
+        return el;
+      }).join("") : `<circle cx="60" cy="60" r="${r}" fill="transparent" stroke="rgba(148,163,184,0.22)" stroke-width="15"/>`;
+
+      const legend = segments.map((s) => `
+        <div class="legend-row">
+          <span class="legend-left"><span class="legend-swatch" style="background:${s.color}"></span>${s.label}</span>
+          <strong>${Number(byEstado[s.key] || 0)}</strong>
+        </div>`).join("");
+
+      $("donut-container").innerHTML = `
+        <svg width="124" height="124" viewBox="0 0 120 120" aria-label="Distribución por estado">
+          ${circles}
+          <text x="60" y="57" text-anchor="middle" fill="currentColor" font-size="18" font-weight="800">${total}</text>
+          <text x="60" y="72" text-anchor="middle" fill="#94a3b8" font-size="10">total</text>
+        </svg>
+        <div class="donut-legend">${legend}</div>`;
+    }
+
+    function renderBarChart7d(days) {
+      if (!days.length) {
+        $("barchart-container").innerHTML = `<div class="muted" style="font-size: 12.5px; padding: 28px 0;">Sin actividad registrada en los últimos 7 días.</div>`;
         return;
       }
-      tbody.innerHTML = items.map((item) => {
-        const empresa = ZONA_MAP[item.zona] || item.zona || '-';
-        const form = `${item.serie || ''}${item.numero || ''}` || '-';
-        const badgeCls = `badge badge-${escapeHtml(item.estado || '')}`;
-        if (compact) {
-          return (
-            `<tr>` +
-            `<td>${escapeHtml((item.created_at || '').replace('T', ' '))}</td>` +
-            `<td>${escapeHtml(empresa)}</td>` +
-            `<td><code>${escapeHtml(form)}</code></td>` +
-            `<td>${escapeHtml(formatMoney(item.valor))}</td>` +
-            `<td><span class="${badgeCls}">${escapeHtml(item.estado)}</span></td>` +
-            `<td>${escapeHtml(item.codigo_generado || '-')}</td>` +
-            `<td>${escapeHtml(item.remitente || '-')}</td>` +
-            `<td><button onclick="openDetail(${Number(item.id)})">Ver</button></td>` +
-            `</tr>`
-          );
-        }
-        return (
-          `<tr>` +
-          `<td>${Number(item.id)}</td>` +
-          `<td>${escapeHtml((item.created_at || '').replace('T', ' '))}</td>` +
-          `<td>${escapeHtml(empresa)}</td>` +
-          `<td><code>${escapeHtml(form)}</code></td>` +
-          `<td>${escapeHtml(formatMoney(item.valor))}</td>` +
-          `<td><span class="${badgeCls}">${escapeHtml(item.estado)}</span></td>` +
-          `<td>${escapeHtml(item.codigo_generado || '-')}</td>` +
-          `<td>${escapeHtml(item.remitente || '-')}</td>` +
-          `<td>${escapeHtml((item.observaciones || '').slice(0, 45))}</td>` +
-          `<td><button onclick="openDetail(${Number(item.id)})">Ver</button></td>` +
-          `</tr>`
-        );
-      }).join('');
+      const maxVal = Math.max(1, ...days.map((d) => Number(d.total || 0)));
+      const w = 420;
+      const h = 152;
+      const padB = 26;
+      const padT = 12;
+      const plotH = h - padB - padT;
+      const slotW = w / days.length;
+      const barW = Math.min(28, slotW * 0.56);
+
+      const bars = days.map((d, i) => {
+        const anul = Number(d.anulados || 0);
+        const fail = Number(d.fallos || 0);
+        const anulH = (anul / maxVal) * plotH;
+        const failH = (fail / maxVal) * plotH;
+        const x = i * slotW + (slotW - barW) / 2;
+        const yAnul = padT + plotH - anulH;
+        const yFail = yAnul - failH;
+        const dayLbl = String(d.day || "").slice(5);
+        return `
+          <g>
+            <title>${escapeHtml(d.day)}: ${anul} anulados, ${fail} fallos</title>
+            ${failH > 0 ? `<rect x="${x.toFixed(1)}" y="${yFail.toFixed(1)}" width="${barW.toFixed(1)}" height="${failH.toFixed(1)}" rx="3" fill="#f59e0b"/>` : ""}
+            ${anulH > 0 ? `<rect x="${x.toFixed(1)}" y="${yAnul.toFixed(1)}" width="${barW.toFixed(1)}" height="${anulH.toFixed(1)}" rx="3" fill="#10b981"/>` : ""}
+            <text x="${(x + barW / 2).toFixed(1)}" y="${h - 8}" text-anchor="middle" fill="#94a3b8" font-size="10">${escapeHtml(dayLbl)}</text>
+          </g>`;
+      }).join("");
+
+      $("barchart-container").innerHTML = `
+        <svg viewBox="0 0 ${w} ${h}" width="100%" style="min-width: 280px; max-height: 165px;">
+          <line x1="8" y1="${padT + plotH}" x2="${w - 8}" y2="${padT + plotH}" stroke="rgba(148,163,184,0.25)"/>
+          ${bars}
+        </svg>`;
     }
 
-    async function loadStatsAndRecent() {
-      const [stats, recent] = await Promise.all([
-        apiFetch('/api/stats'),
-        apiFetch('/api/records?limit=8&offset=0'),
-      ]);
-      renderStats(stats);
-      renderRecordRows(recent.items || [], 'recentTableBody', true);
+    function renderZoneBreakdown(byZona) {
+      const zones = [
+        { id: "39628", name: "SERVIRED (39628)" },
+        { id: "39627", name: "MULTIRED (39627)" }
+      ];
+      const totalAll = zones.reduce((acc, z) => acc + Number((byZona[z.id] || {}).total || 0), 0) || 1;
+      $("zone-breakdown").innerHTML = zones.map((z) => {
+        const info = byZona[z.id] || { total: 0, anulados: 0, valor_anulado: 0 };
+        const pct = Math.round((Number(info.total || 0) / totalAll) * 100);
+        return `
+          <div class="zone-box">
+            <div style="display: flex; justify-content: space-between; font-size: 12.5px; font-weight: 700;">
+              <span>${z.name}</span>
+              <span>${info.anulados || 0} / ${info.total || 0}</span>
+            </div>
+            <div class="muted" style="font-size: 12px; margin-top: 2px;">Valor: ${formatMoney(info.valor_anulado)} (${pct}%)</div>
+            <div class="progress-track"><div class="progress-fill" style="width: ${pct}%;"></div></div>
+          </div>`;
+      }).join("");
     }
 
-    async function loadRecords(offset = 0) {
-      currentOffset = Math.max(0, offset);
-      const q = new URLSearchParams({
-        search: document.getElementById('recSearch').value.trim(),
-        estado: document.getElementById('recEstado').value,
-        zona: document.getElementById('recZona').value,
-        limit: String(pageLimit),
-        offset: String(currentOffset),
+    // Records & Detail Modal
+    async function loadRecords() {
+      const search = $("rec-search").value.trim();
+      const zona = $("rec-zona").value;
+      const params = new URLSearchParams({
+        estado: state.recordsEstado,
+        zona,
+        search,
+        limit: String(state.recordsLimit),
+        offset: String(state.recordsOffset)
       });
-      const data = await apiFetch(`/api/records?${q.toString()}`);
-      lastTotalRecords = data.total || 0;
-      renderRecordRows(data.items || [], 'recordsTableBody', false);
-      const page = Math.floor(currentOffset / pageLimit) + 1;
-      const totalPages = Math.max(1, Math.ceil(lastTotalRecords / pageLimit));
-      document.getElementById('recTotalInfo').textContent = `${lastTotalRecords} registro(s)`;
-      document.getElementById('pageLabel').textContent = `Página ${page} de ${totalPages}`;
-      document.getElementById('btnPrevPage').disabled = currentOffset <= 0;
-      document.getElementById('btnNextPage').disabled = currentOffset + pageLimit >= lastTotalRecords;
-    }
+      const data = await api("/api/records?" + params.toString());
+      state.recordsTotal = Number(data.total || 0);
+      const items = data.items || [];
 
-    function changePage(delta) {
-      const next = Math.max(0, currentOffset + delta * pageLimit);
-      if (next < lastTotalRecords || delta < 0) {
-        loadRecords(next);
+      $("rec-count-label").textContent = `${state.recordsTotal} registros`;
+      const page = Math.floor(state.recordsOffset / state.recordsLimit) + 1;
+      const totalPages = Math.max(1, Math.ceil(state.recordsTotal / state.recordsLimit));
+      $("page-label").textContent = `Página ${page} de ${totalPages}`;
+      $("btn-prev-page").disabled = state.recordsOffset <= 0;
+      $("btn-next-page").disabled = state.recordsOffset + state.recordsLimit >= state.recordsTotal;
+
+      $("records-tbody").innerHTML = items.length ? items.map((r) => `
+        <tr>
+          <td class="mono soft">#${r.id}</td>
+          <td style="white-space: nowrap;">${escapeHtml(formatDateTime(r.created_at))}</td>
+          <td><div><strong>${escapeHtml(zonaLabel(r.zona))}</strong></div><div class="muted" style="font-size: 11.5px;">${escapeHtml(r.grupo)}</div></td>
+          <td>${escapeHtml(r.remitente || "—")}</td>
+          <td class="mono">${escapeHtml(r.serie || "—")} · ${escapeHtml(r.numero || "—")}</td>
+          <td>${escapeHtml(r.motivo || "—")}</td>
+          <td style="white-space: nowrap;">${formatMoney(r.valor)}</td>
+          <td>${estadoPillHtml(r.estado)}</td>
+          <td>${r.codigo_generado ? `<button class="btn btn-xs mono copy-code-btn" data-code="${escapeHtml(r.codigo_generado)}" title="Copiar código">${escapeHtml(r.codigo_generado)} ⧉</button>` : "—"}</td>
+          <td class="truncate" title="${escapeHtml(r.detalle || "")}">${escapeHtml(r.detalle || "—")}</td>
+          <td><button class="btn btn-xs btn-primary view-rec-btn" data-id="${r.id}">Ver</button></td>
+        </tr>`).join("") : `<tr><td colspan="11" class="muted" style="text-align: center; padding: 26px;">No hay solicitudes que coincidan con el filtro.</td></tr>`;
+
+      // Update recent 8 in Panel when viewing unfiltered first page
+      if (!state.recordsEstado && !search && !zona && state.recordsOffset === 0) {
+        renderRecentRecords(items.slice(0, 8));
       }
     }
 
-    function exportCsv() {
-      const q = new URLSearchParams({
-        search: document.getElementById('recSearch').value.trim(),
-        estado: document.getElementById('recEstado').value,
-        zona: document.getElementById('recZona').value,
+    function renderRecentRecords(items) {
+      $("recent-tbody").innerHTML = items.length ? items.map((r) => `
+        <tr>
+          <td style="white-space: nowrap;">${escapeHtml(formatShortTime(r.created_at))}</td>
+          <td><div style="font-weight: 600;">${escapeHtml(r.zona || "—")}</div><div class="muted truncate" style="max-width: 130px; font-size: 11.5px;">${escapeHtml(r.grupo)}</div></td>
+          <td class="mono">${escapeHtml(r.serie || "—")} · ${escapeHtml(r.numero || "—")}</td>
+          <td class="truncate" style="max-width: 140px;">${escapeHtml(r.motivo || "—")}</td>
+          <td style="white-space: nowrap;">${formatMoney(r.valor)}</td>
+          <td>${estadoPillHtml(r.estado)}</td>
+          <td>${r.codigo_generado ? `<button class="btn btn-xs mono copy-code-btn" data-code="${escapeHtml(r.codigo_generado)}">${escapeHtml(r.codigo_generado)} ⧉</button>` : "—"}</td>
+          <td><button class="btn btn-xs view-rec-btn" data-id="${r.id}">Ver</button></td>
+        </tr>`).join("") : `<tr><td colspan="8" class="muted" style="text-align: center; padding: 20px;">Sin solicitudes recientes.</td></tr>`;
+    }
+
+    async function openRecordModal(id) {
+      const rec = await api("/api/records/" + encodeURIComponent(id));
+      $("modal-title").textContent = `Solicitud #${rec.id} · ${rec.estado || ""}`;
+      const photoUrl = rec.foto_name ? `/api/photo/${encodeURIComponent(rec.foto_name)}` : "";
+      const motivoOpts = VALID_MOTIVOS.map((m) => `<option value="${escapeHtml(m)}" ${m === rec.motivo ? "selected" : ""}>${escapeHtml(m)}</option>`).join("");
+      const notaOpts = VALID_NOTAS.map((n) => `<option value="${escapeHtml(n)}" ${n === rec.nota ? "selected" : ""}>${escapeHtml(n)}</option>`).join("");
+
+      $("modal-body").innerHTML = `
+        <div class="modal-grid">
+          <div class="photo-frame">
+            ${photoUrl
+              ? `<img id="modal-photo-img" src="${photoUrl}" alt="Foto del formulario" title="Clic para ampliar" />
+                 <div class="muted" style="font-size: 11.5px; margin-top: 8px;">Clic en la imagen para hacer zoom</div>`
+              : `<div class="muted" style="padding: 60px 10px;">Sin imagen archivada</div>`}
+          </div>
+          <div class="stack" style="gap: 14px;">
+            <dl class="kv-list">
+              <div class="kv-item"><dt>Estado</dt><dd>${estadoPillHtml(rec.estado)}</dd></div>
+              <div class="kv-item"><dt>Zona / Grupo</dt><dd>${escapeHtml(zonaLabel(rec.zona))} · ${escapeHtml(rec.grupo)}</dd></div>
+              <div class="kv-item"><dt>Serie / Número</dt><dd class="mono">${escapeHtml(rec.serie || "—")} · ${escapeHtml(rec.numero || "—")}</dd></div>
+              <div class="kv-item"><dt>Código generado</dt><dd class="mono">${rec.codigo_generado ? `<button class="btn btn-xs mono copy-code-btn" data-code="${escapeHtml(rec.codigo_generado)}">${escapeHtml(rec.codigo_generado)} ⧉</button>` : "—"}</dd></div>
+              <div class="kv-item"><dt>Valor</dt><dd>${formatMoney(rec.valor)}</dd></div>
+              <div class="kv-item"><dt>Motivo / Nota</dt><dd>${escapeHtml(rec.motivo || "—")} · ${escapeHtml(rec.nota || "—")}</dd></div>
+              <div class="kv-item"><dt>Observaciones / PDV</dt><dd>${escapeHtml(rec.observaciones || "—")}</dd></div>
+              <div class="kv-item"><dt>Texto WhatsApp</dt><dd>${escapeHtml(rec.texto_mensaje || "—")}</dd></div>
+            </dl>
+            <div class="kv-item"><dt>Detalle técnico</dt><dd>${escapeHtml(rec.detalle || "—")}</dd></div>
+
+            <div class="card" style="background: var(--surface-2); padding: 14px;">
+              <div style="font-weight: 700; margin-bottom: 10px;">Enseñar al bot desde este caso</div>
+              <div class="grid-2" style="gap: 10px;">
+                <div>
+                  <label class="field-label">Tipo de enseñanza</label>
+                  <select id="modal-teach-tipo" class="select">
+                    <option value="instruccion">Instrucción para Gemini</option>
+                    <option value="motivo_patron">Palabra clave → Motivo/Nota</option>
+                    <option value="pdv_alias">Alias PDV → Código oficial</option>
+                    <option value="ignorar_patron">Ignorar texto similar</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="field-label">Patrón / Palabra clave</label>
+                  <input id="modal-teach-patron" class="input" value="${escapeHtml(rec.texto_mensaje || rec.observaciones || "")}" />
+                </div>
+              </div>
+              <div id="modal-teach-text-wrap" style="margin-top: 10px;">
+                <label class="field-label">Valor objetivo / Instrucción</label>
+                <input id="modal-teach-valor" class="input" list="pdv-catalog-datalist" placeholder="Instrucción o código PDV oficial..." />
+              </div>
+              <div id="modal-teach-motivo-wrap" class="grid-2 hidden" style="margin-top: 10px; gap: 10px;">
+                <div><label class="field-label">Motivo</label><select id="modal-teach-motivo" class="select">${motivoOpts}</select></div>
+                <div><label class="field-label">Nota</label><select id="modal-teach-nota" class="select">${notaOpts}</select></div>
+              </div>
+              <div style="display: flex; justify-content: flex-end; margin-top: 12px;">
+                <button id="btn-save-modal-teach" class="btn btn-primary btn-sm">Guardar enseñanza</button>
+              </div>
+            </div>
+          </div>
+        </div>`;
+
+      const photoImg = $("modal-photo-img");
+      if (photoImg) {
+        photoImg.addEventListener("click", () => {
+          $("lightbox-img").src = photoImg.src;
+          $("photo-lightbox").classList.remove("hidden");
+        });
+      }
+      const teachTipo = $("modal-teach-tipo");
+      const toggleTeachFields = () => {
+        const isMotivo = teachTipo.value === "motivo_patron";
+        $("modal-teach-text-wrap").classList.toggle("hidden", isMotivo);
+        $("modal-teach-motivo-wrap").classList.toggle("hidden", !isMotivo);
+        if (teachTipo.value === "pdv_alias") ensureCatalogCache();
+      };
+      teachTipo.addEventListener("change", toggleTeachFields);
+
+      $("btn-save-modal-teach").addEventListener("click", async () => {
+        try {
+          const tipo = teachTipo.value;
+          const patron = $("modal-teach-patron").value.trim();
+          if (!patron) return toast("Ingresa un patrón o texto", "warn");
+          const valor_objetivo = tipo === "motivo_patron"
+            ? `${$("modal-teach-motivo").value}|${$("modal-teach-nota").value}`
+            : $("modal-teach-valor").value.trim();
+          await api("/api/learning", {
+            method: "POST",
+            body: JSON.stringify({
+              tipo,
+              zona: rec.zona || "",
+              patron,
+              valor_objetivo,
+              etiqueta: `Desde solicitud #${rec.id}`,
+              solicitud_id: rec.id
+            })
+          });
+          toast("Regla guardada para futuras solicitudes", "ok");
+          loadLearningSummaryBadge();
+          if (state.activeTab === "learning") loadLearning();
+        } catch (err) {
+          toast(err.message, "err");
+        }
       });
-      window.location.href = `/api/records/export.csv?${q.toString()}`;
+
+      $("detail-modal").classList.remove("hidden");
     }
 
-    async function openDetail(id) {
-      try {
-        const rec = await apiFetch(`/api/records/${Number(id)}`);
-        document.getElementById('modalTitle').textContent = `Solicitud #${rec.id} — ${rec.estado}`;
-        const form = `${rec.serie || ''}${rec.numero || ''}` || 'No identificado';
-        const infoHtml =
-          `<dl class="kv">` +
-          `<dt>Fecha</dt><dd>${escapeHtml(rec.created_at)}</dd>` +
-          `<dt>Grupo / Zona</dt><dd>${escapeHtml(rec.grupo)} (${escapeHtml(ZONA_MAP[rec.zona] || rec.zona)})</dd>` +
-          `<dt>Solicitante</dt><dd>${escapeHtml(rec.remitente || '-')}</dd>` +
-          `<dt>Formulario</dt><dd><code>${escapeHtml(form)}</code></dd>` +
-          `<dt>Valor</dt><dd>${escapeHtml(formatMoney(rec.valor))}</dd>` +
-          `<dt>Estado</dt><dd><span class="badge badge-${escapeHtml(rec.estado)}">${escapeHtml(rec.estado)}</span></dd>` +
-          `<dt>Código generado</dt><dd>${escapeHtml(rec.codigo_generado || '-')}</dd>` +
-          `<dt>Motivo / Causal</dt><dd>${escapeHtml(rec.motivo || '-')} / ${escapeHtml(rec.nota || '-')}</dd>` +
-          `<dt>Observación</dt><dd>${escapeHtml(rec.observaciones || '-')}</dd>` +
-          `<dt>Mensaje WhatsApp</dt><dd>${escapeHtml(rec.texto_mensaje || '-')}</dd>` +
-          `<dt>Detalle</dt><dd>${escapeHtml(rec.detalle || '-')}</dd>` +
-          `</dl>`;
-        const photoHtml = rec.foto_name
-          ? `<div style="text-align:center;"><img class="photo-preview" src="/api/photo/${encodeURIComponent(rec.foto_name)}" alt="Foto formulario" /></div>`
-          : `<div class="muted">Sin imagen asociada.</div>`;
-        const defaultPatron = (rec.texto_mensaje || rec.observaciones || '').trim();
-        const teachHtml =
-          `<div style="margin-top:14px; padding-top:12px; border-top:1px solid var(--border);">` +
-          `<h3 style="margin:0 0 8px; font-size:0.9rem;">Enseñar al bot desde este caso</h3>` +
-          `<div style="display:flex; flex-direction:column; gap:8px;">` +
-          `<select id="modalTeachTipo">` +
-          `<option value="instruccion">Instrucción para Gemini</option>` +
-          `<option value="motivo_patron">Patrón texto → Motivo|Causal</option>` +
-          `<option value="pdv_alias">Alias PDV → Código oficial</option>` +
-          `<option value="ignorar_patron">Ignorar mensajes similares</option>` +
-          `</select>` +
-          `<input id="modalTeachPatron" type="text" value="${escapeHtml(defaultPatron)}" placeholder="Frase / nombre escrito en foto o chat" />` +
-          `<input id="modalTeachValor" type="text" value="${escapeHtml(rec.motivo ? `${rec.motivo}|${rec.nota || ''}` : '')}" placeholder="Regla, MOTIVO|Causal o código PDV" />` +
-          `<button class="primary" onclick="saveTeachFromModal(${Number(rec.id)}, '${escapeHtml(rec.zona || '')}')">Guardar enseñanza</button>` +
-          `</div>` +
-          `</div>`;
-        document.getElementById('modalBody').innerHTML = `<div>${infoHtml}${teachHtml}</div><div>${photoHtml}</div>`;
-        document.getElementById('detailModal').classList.add('open');
-      } catch (err) {
-        showToast(`Error cargando detalle: ${err.message}`);
-      }
-    }
-
-    async function saveTeachFromModal(solicitudId, zona) {
-      try {
-        const tipo = document.getElementById('modalTeachTipo').value;
-        const patron = document.getElementById('modalTeachPatron').value.trim();
-        const valor = document.getElementById('modalTeachValor').value.trim();
-        await apiFetch('/api/learning', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            tipo,
-            zona,
-            patron,
-            valor_objetivo: tipo === 'ignorar_patron' ? (valor || 'IGNORAR') : valor,
-            etiqueta: `Caso #${solicitudId}`,
-            solicitud_id: solicitudId,
-          }),
-        });
-        showToast('Enseñanza guardada en la memoria del bot');
-        if (document.getElementById('tab-learning').classList.contains('active')) {
-          await loadLearning();
-        }
-      } catch (err) {
-        showToast(`Error guardando enseñanza: ${err.message}`);
-      }
-    }
-
-    function updateLearnFormFields() {
-      const tipo = document.getElementById('learnTipo').value;
-      const isMotivo = tipo === 'motivo_patron';
-      const isIgnore = tipo === 'ignorar_patron';
-      const valText = document.getElementById('learnValorText');
-      document.getElementById('learnMotivo').style.display = isMotivo ? 'inline-block' : 'none';
-      document.getElementById('learnNota').style.display = isMotivo ? 'inline-block' : 'none';
-      valText.style.display = (isMotivo || isIgnore) ? 'none' : 'inline-block';
-      valText.placeholder =
-        tipo === 'pdv_alias'
-          ? 'Código PDV oficial (ej. 44027)'
-          : 'Regla para Gemini (ej. Si dice "no botó colilla" es NO IMPRESO)';
-    }
-
-    async function loadLearning() {
-      try {
-        const q = new URLSearchParams({
-          tipo: document.getElementById('learnFilterTipo').value,
-          zona: document.getElementById('learnFilterZona').value,
-          limit: '300',
-        });
-        const data = await apiFetch(`/api/learning?${q.toString()}`);
-        const s = data.summary || {};
-        const byOr = s.by_origen || {};
-        document.getElementById('learnActive').textContent = String(s.active || 0);
-        document.getElementById('learnTotal').textContent = `Total registradas: ${s.total || 0}`;
-        document.getElementById('learnAuto').textContent = String(byOr.auto || 0);
-        document.getElementById('learnManual').textContent = String(byOr.manual || 0);
-        document.getElementById('learnHits').textContent = String(s.total_hits || 0);
-
-        const tbody = document.getElementById('learningTableBody');
-        const items = data.items || [];
-        if (items.length === 0) {
-          tbody.innerHTML = '<tr><td colspan="9" class="muted">Aún no hay reglas aprendidas.</td></tr>';
-          return;
-        }
-        tbody.innerHTML = items.map((r) => {
-          const emp = r.zona ? (ZONA_MAP[r.zona] || r.zona) : 'Ambas';
-          const originBadge = r.origen === 'manual' ? 'badge-ANULADO' : 'badge-DRY_RUN';
-          const stateBadge = r.activo ? 'badge-ANULADO' : 'badge-RECHAZADO';
-          return (
-            `<tr>` +
-            `<td>${Number(r.id)}</td>` +
-            `<td><code>${escapeHtml(r.tipo)}</code></td>` +
-            `<td><span class="badge ${originBadge}">${escapeHtml(r.origen.toUpperCase())}</span></td>` +
-            `<td>${escapeHtml(emp)}</td>` +
-            `<td>${escapeHtml(r.patron)}</td>` +
-            `<td>${escapeHtml(r.valor_objetivo)}${r.etiqueta ? ` <span class="muted">(${escapeHtml(r.etiqueta)})</span>` : ''}</td>` +
-            `<td>${Number(r.hits || 0)}</td>` +
-            `<td><span class="badge ${stateBadge}">${r.activo ? 'ACTIVA' : 'INACTIVA'}</span></td>` +
-            `<td style="white-space:nowrap;">` +
-            `<button onclick="toggleLearningRule(${Number(r.id)}, ${r.activo ? 'false' : 'true'})">${r.activo ? 'Pausar' : 'Activar'}</button> ` +
-            `<button class="danger" onclick="deleteLearningRule(${Number(r.id)})">Eliminar</button>` +
-            `</td>` +
-            `</tr>`
-          );
-        }).join('');
-      } catch (err) {
-        showToast(`Error cargando aprendizaje: ${err.message}`);
-      }
-    }
-
-    async function submitLearningForm(e) {
-      e.preventDefault();
-      try {
-        const tipo = document.getElementById('learnTipo').value;
-        const zona = document.getElementById('learnZona').value;
-        const patron = document.getElementById('learnPatron').value.trim();
-        const etiqueta = document.getElementById('learnEtiqueta').value.trim();
-        let valor_objetivo = document.getElementById('learnValorText').value.trim();
-        if (tipo === 'motivo_patron') {
-          valor_objetivo = `${document.getElementById('learnMotivo').value}|${document.getElementById('learnNota').value}`;
-        } else if (tipo === 'ignorar_patron') {
-          valor_objetivo = 'IGNORAR';
-        }
-        await apiFetch('/api/learning', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ tipo, zona, patron, valor_objetivo, etiqueta }),
-        });
-        document.getElementById('learnPatron').value = '';
-        document.getElementById('learnValorText').value = '';
-        document.getElementById('learnEtiqueta').value = '';
-        showToast('Regla aprendida guardada');
-        await loadLearning();
-      } catch (err) {
-        showToast(`Error guardando regla: ${err.message}`);
-      }
-    }
-
-    async function toggleLearningRule(id, activo) {
-      try {
-        await apiFetch(`/api/learning/${Number(id)}/toggle`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ activo }),
-        });
-        await loadLearning();
-      } catch (err) {
-        showToast(`Error actualizando regla: ${err.message}`);
-      }
-    }
-
-    async function deleteLearningRule(id) {
-      if (!window.confirm('¿Eliminar esta regla aprendida?')) return;
-      try {
-        await apiFetch(`/api/learning/${Number(id)}`, { method: 'DELETE' });
-        await loadLearning();
-      } catch (err) {
-        showToast(`Error eliminando regla: ${err.message}`);
-      }
-    }
-
-    function closeModal() {
-      document.getElementById('detailModal').classList.remove('open');
-    }
-
-    async function loadCatalog() {
-      const q = new URLSearchParams({
-        zona: document.getElementById('catZona').value,
-        search: document.getElementById('catSearch').value.trim(),
-        limit: '300',
-      });
-      const data = await apiFetch(`/api/catalog?${q.toString()}`);
-      const tbody = document.getElementById('catalogTableBody');
-      if (!data.items || data.items.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="4" class="muted">Sin resultados en el catálogo.</td></tr>';
-        return;
-      }
-      tbody.innerHTML = data.items.map((pv) => (
-        `<tr>` +
-        `<td>${escapeHtml(ZONA_MAP[pv.zona] || pv.zona)}</td>` +
-        `<td><code>${escapeHtml(pv.codigo_pdv)}</code></td>` +
-        `<td>${escapeHtml(pv.nombre_pdv)}</td>` +
-        `<td>${escapeHtml(pv.subzona || '-')}</td>` +
-        `</tr>`
-      )).join('');
+    // Logs
+    async function loadLogs() {
+      const data = await api("/api/logs");
+      state.logs = data.items || [];
+      renderLogs();
     }
 
     function renderLogs() {
-      const lvl = document.getElementById('logLevelFilter').value;
-      const src = document.getElementById('logSourceFilter').value;
-      const filtered = logEntries.filter((l) => (!lvl || l.level === lvl) && (!src || l.source === src));
-      const box = document.getElementById('logBox');
-      box.innerHTML = filtered.map((l) => (
-        `<div class="log-line">` +
-        `<span class="log-ts">${escapeHtml((l.ts || '').slice(11, 19))}</span>` +
-        `<span class="log-${escapeHtml(l.level)}">[${escapeHtml(l.level)}] [${escapeHtml(l.source)}]</span> ` +
-        `${escapeHtml(l.message)}` +
-        `</div>`
-      )).join('');
-      if (document.getElementById('logAutoScroll').checked) {
-        box.scrollTop = box.scrollHeight;
+      const q = $("log-search").value.trim().toLowerCase();
+      const lvl = $("log-level").value;
+      const src = $("log-source").value;
+      let warnCount = 0;
+      let errCount = 0;
+      for (const l of state.logs) {
+        if (l.level === "WARN") warnCount++;
+        if (l.level === "ERROR") errCount++;
+      }
+      $("log-warn-badge").textContent = "WARN: " + warnCount;
+      $("log-err-badge").textContent = "ERROR: " + errCount;
+      $("nav-logs-err").textContent = errCount;
+      $("nav-logs-err").classList.toggle("hidden", errCount === 0);
+
+      const filtered = state.logs.filter((l) => {
+        if (lvl && l.level !== lvl) return false;
+        if (src && l.source !== src) return false;
+        if (q && !(String(l.message || "").toLowerCase().includes(q) || String(l.source || "").toLowerCase().includes(q))) return false;
+        return true;
+      });
+
+      const el = $("log-console");
+      el.innerHTML = filtered.slice(-400).map((l) => `
+        <div class="log-line">
+          <span class="log-ts">${escapeHtml(formatShortTime(l.ts))}</span>
+          <span class="log-lvl ${escapeHtml(l.level)}">${escapeHtml(l.level)}</span>
+          <span class="log-src">[${escapeHtml(l.source || "SYS")}]</span>
+          <span>${escapeHtml(l.message)}</span>
+        </div>`).join("");
+      if ($("log-autoscroll").checked) {
+        el.scrollTop = el.scrollHeight;
       }
     }
 
-    function clearLogsView() {
-      logEntries = [];
-      renderLogs();
+    // Learning
+    function populateLearningSelects() {
+      $("lrn-motivo").innerHTML = VALID_MOTIVOS.map((m) => `<option value="${escapeHtml(m)}">${escapeHtml(m)}</option>`).join("");
+      $("lrn-nota").innerHTML = VALID_NOTAS.map((n) => `<option value="${escapeHtml(n)}">${escapeHtml(n)}</option>`).join("");
     }
 
-    async function runControl(action, okMsg) {
+    async function ensureCatalogCache() {
+      if (state.catalogCache) return state.catalogCache;
+      const data = await api("/api/catalog?limit=1000");
+      state.catalogCache = data.items || [];
+      $("pdv-catalog-datalist").innerHTML = state.catalogCache
+        .map((c) => `<option value="${escapeHtml(c.codigo_pdv)}">${escapeHtml(c.nombre_pdv)} (${escapeHtml(zonaLabel(c.zona))})</option>`)
+        .join("");
+      return state.catalogCache;
+    }
+
+    async function loadLearningSummaryBadge() {
       try {
-        const res = await apiFetch(`/api/control/${action}`, { method: 'POST' });
+        const data = await api("/api/learning?limit=1");
+        const s = data.summary || {};
+        $("nav-learning-count").textContent = s.active || 0;
+        $("kpi-aprendizaje-sub").textContent = `${s.active || 0} reglas activas (${s.total_hits || 0} aciertos)`;
+      } catch (_) {}
+    }
+
+    async function loadLearning() {
+      const tipo = $("lrn-filter-tipo").value;
+      const zona = $("lrn-filter-zona").value;
+      const params = new URLSearchParams({ tipo, zona, limit: "250" });
+      const data = await api("/api/learning?" + params.toString());
+      const s = data.summary || {};
+      const byOrig = s.by_origen || {};
+      $("lrn-kpi-active").textContent = s.active || 0;
+      $("lrn-kpi-total").textContent = `${s.total || 0} reglas registradas`;
+      $("lrn-kpi-hits").textContent = s.total_hits || 0;
+      $("lrn-kpi-auto").textContent = byOrig.auto || 0;
+      $("lrn-kpi-manual").textContent = byOrig.manual || 0;
+      $("nav-learning-count").textContent = s.active || 0;
+      $("kpi-aprendizaje-sub").textContent = `${s.active || 0} reglas activas (${s.total_hits || 0} aciertos)`;
+
+      const items = data.items || [];
+      $("learning-tbody").innerHTML = items.length ? items.map((r) => `
+        <tr>
+          <td class="mono soft">#${r.id}</td>
+          <td><span class="pill pill-info">${escapeHtml(r.tipo)}</span></td>
+          <td><span class="pill ${r.origen === "auto" ? "pill-dup" : "pill-muted"}">${escapeHtml(r.origen)}</span></td>
+          <td>${escapeHtml(zonaLabel(r.zona))}</td>
+          <td class="truncate" title="${escapeHtml(r.patron)}">${escapeHtml(r.patron)}</td>
+          <td class="truncate" title="${escapeHtml(r.valor_objetivo)}">${escapeHtml(r.valor_objetivo || "—")}</td>
+          <td class="mono">${Number(r.hits || 0)}</td>
+          <td>${r.activo ? `<span class="pill pill-ok">Activa</span>` : `<span class="pill pill-muted">Pausada</span>`}</td>
+          <td style="white-space: nowrap;">
+            <button class="btn btn-xs lrn-toggle-btn" data-id="${r.id}" data-active="${r.activo ? 1 : 0}">${r.activo ? "Pausar" : "Activar"}</button>
+            <button class="btn btn-xs btn-err lrn-del-btn" data-id="${r.id}">Eliminar</button>
+          </td>
+        </tr>`).join("") : `<tr><td colspan="9" class="muted" style="text-align: center; padding: 24px;">Aún no hay reglas registradas.</td></tr>`;
+    }
+
+    // Config & Catalog
+    function renderConfig() {
+      const cfg = (state.status && state.status.config) || {};
+      const entries = [
+        ["Modo backend", cfg.backend_mode],
+        ["Usuario BD", cfg.bot_db_user_label],
+        ["Dry Run", cfg.dry_run ? "Sí (simulación)" : "No (producción real)"],
+        ["Modelo Gemini", cfg.gemini_model],
+        ["Grupos configurados", cfg.wa_groups],
+        ["Procesar fotos propias", cfg.wa_process_own_photos ? "Sí" : "No"],
+        ["Responder en Dry Run", cfg.wa_reply_in_dry_run ? "Sí" : "No"],
+        ["Teléfono alertas", cfg.wa_alert_phone || "Deshabilitado"],
+        ["Barrido al iniciar", cfg.wa_process_last_on_start ? "Sí" : "No"],
+        ["Confianza mínima Gemini", cfg.min_confidence],
+        ["Validar precio BD", cfg.require_price_match ? `Sí (±${cfg.price_tolerance_cop} COP)` : "No"],
+        ["Dashboard", `${cfg.dashboard_host || "0.0.0.0"}:${cfg.dashboard_port || 8080} (Auth: ${cfg.auth_enabled ? "Sí" : "No"})`]
+      ];
+      $("config-dl").innerHTML = entries.map(([k, v]) => `
+        <div class="kv-item">
+          <dt>${escapeHtml(k)}</dt>
+          <dd>${escapeHtml(v == null || v === "" ? "—" : v)}</dd>
+        </div>`).join("");
+    }
+
+    async function loadCatalog() {
+      const search = $("cat-search").value.trim();
+      const zona = $("cat-zona").value;
+      const params = new URLSearchParams({ zona, search, limit: "200" });
+      const data = await api("/api/catalog?" + params.toString());
+      const items = data.items || [];
+      $("catalog-tbody").innerHTML = items.length ? items.map((c) => `
+        <tr>
+          <td>${escapeHtml(zonaLabel(c.zona))}</td>
+          <td class="mono"><strong>${escapeHtml(c.codigo_pdv)}</strong></td>
+          <td>${escapeHtml(c.nombre_pdv)}</td>
+          <td>${escapeHtml(c.subzona || "—")}</td>
+          <td class="muted">${escapeHtml(c.direccion || "—")}</td>
+        </tr>`).join("") : `<tr><td colspan="5" class="muted" style="text-align: center; padding: 24px;">Sin coincidencias en el catálogo.</td></tr>`;
+    }
+
+    // SSE real-time stream
+    function connectSSE() {
+      if (state.sse) state.sse.close();
+      const es = new EventSource("/api/events");
+      state.sse = es;
+
+      es.onopen = () => {
+        $("sse-pill").className = "pill pill-ok";
+        $("sse-pill").innerHTML = `<span class="dot"></span><span>En vivo</span>`;
+      };
+      es.onerror = () => {
+        $("sse-pill").className = "pill pill-err";
+        $("sse-pill").innerHTML = `<span class="dot"></span><span>Reconectando</span>`;
+      };
+      es.addEventListener("status", (ev) => {
+        try { renderStatus(JSON.parse(ev.data)); } catch (_) {}
+      });
+      es.addEventListener("log", (ev) => {
+        try {
+          state.logs.push(JSON.parse(ev.data));
+          if (state.logs.length > 600) state.logs.shift();
+          if (state.activeTab === "logs") renderLogs();
+          else {
+            const errs = state.logs.filter((l) => l.level === "ERROR").length;
+            $("nav-logs-err").textContent = errs;
+            $("nav-logs-err").classList.toggle("hidden", errs === 0);
+          }
+        } catch (_) {}
+      });
+      es.addEventListener("record_processed", () => {
+        loadStats().catch(() => {});
+        loadLearningSummaryBadge().catch(() => {});
+        if (state.activeTab === "records" || state.activeTab === "panel") loadRecords().catch(() => {});
+        if (state.activeTab === "learning") loadLearning().catch(() => {});
+      });
+    }
+
+    // Controls & Events
+    async function sendControl(action, confirmMsg) {
+      if (confirmMsg && !window.confirm(confirmMsg)) return;
+      try {
+        const res = await api("/api/control/" + action, { method: "POST" });
         if (res.status) renderStatus(res.status);
-        showToast(okMsg);
+        toast("Acción ejecutada: " + action, "ok");
       } catch (err) {
-        showToast(`Error: ${err.message}`);
+        toast(err.message, "err");
       }
     }
 
-    function togglePause() {
-      if (currentStatus && currentStatus.paused) {
-        runControl('resume', 'Cola reanudada');
-      } else {
-        runControl('pause', 'Cola pausada');
-      }
-    }
-
-    function confirmControl(action, question, okMsg) {
-      if (window.confirm(question)) {
-        runControl(action, okMsg);
-      }
-    }
-
-    function connectSse() {
-      if (eventSource) eventSource.close();
-      eventSource = new EventSource('/api/events');
-      eventSource.addEventListener('status', (ev) => {
+    function bindEvents() {
+      // Login
+      $("login-form").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        $("login-error").classList.add("hidden");
         try {
-          renderStatus(JSON.parse(ev.data));
-        } catch {}
-      });
-      eventSource.addEventListener('log', (ev) => {
-        try {
-          logEntries.push(JSON.parse(ev.data));
-          if (logEntries.length > 400) logEntries.shift();
-          renderLogs();
-        } catch {}
-      });
-      eventSource.addEventListener('record_processed', () => {
-        loadStatsAndRecent().catch(() => {});
-        if (document.getElementById('tab-records').classList.contains('active')) {
-          loadRecords(currentOffset).catch(() => {});
+          await api("/api/login", {
+            method: "POST",
+            body: JSON.stringify({ password: $("login-password").value })
+          });
+          $("login-password").value = "";
+          await boot();
+        } catch (err) {
+          $("login-error").textContent = err.message;
+          $("login-error").classList.remove("hidden");
         }
       });
+
+      $("btn-logout-panel").addEventListener("click", async () => {
+        await api("/api/logout", { method: "POST" }).catch(() => {});
+        showLogin();
+      });
+
+      // Sidebar nav
+      document.querySelectorAll(".nav-btn").forEach((btn) => {
+        btn.addEventListener("click", () => switchTab(btn.dataset.tab));
+      });
+      $("btn-go-records").addEventListener("click", () => switchTab("records"));
+
+      // Topbar controls
+      $("btn-pause-resume").addEventListener("click", () => {
+        const paused = state.status && state.status.paused;
+        sendControl(paused ? "resume" : "pause");
+      });
+      $("btn-catchup").addEventListener("click", () => sendControl("catchup"));
+      $("btn-new-qr").addEventListener("click", () => sendControl("logout", "¿Cerrar sesión actual de WhatsApp y generar un nuevo código QR?"));
+      $("btn-restart").addEventListener("click", () => sendControl("restart", "¿Reiniciar el cliente de WhatsApp ahora?"));
+
+      // Records filters & pagination
+      $("status-chips").addEventListener("click", (e) => {
+        const chip = e.target.closest(".chip");
+        if (!chip) return;
+        document.querySelectorAll("#status-chips .chip").forEach((c) => c.classList.remove("active"));
+        chip.classList.add("active");
+        state.recordsEstado = chip.dataset.estado || "";
+        state.recordsOffset = 0;
+        loadRecords();
+      });
+      let recTimer = null;
+      $("rec-search").addEventListener("input", () => {
+        clearTimeout(recTimer);
+        recTimer = setTimeout(() => { state.recordsOffset = 0; loadRecords(); }, 250);
+      });
+      $("rec-zona").addEventListener("change", () => { state.recordsOffset = 0; loadRecords(); });
+      $("btn-refresh-records").addEventListener("click", loadRecords);
+      $("btn-prev-page").addEventListener("click", () => {
+        state.recordsOffset = Math.max(0, state.recordsOffset - state.recordsLimit);
+        loadRecords();
+      });
+      $("btn-next-page").addEventListener("click", () => {
+        state.recordsOffset += state.recordsLimit;
+        loadRecords();
+      });
+      $("btn-export-csv").addEventListener("click", () => {
+        const params = new URLSearchParams({
+          estado: state.recordsEstado,
+          zona: $("rec-zona").value,
+          search: $("rec-search").value.trim()
+        });
+        window.location.href = "/api/records/export.csv?" + params.toString();
+      });
+
+      // Delegated clicks for copy code & view modal
+      document.addEventListener("click", (e) => {
+        const copyBtn = e.target.closest(".copy-code-btn");
+        if (copyBtn) {
+          copyText(copyBtn.dataset.code);
+          return;
+        }
+        const viewBtn = e.target.closest(".view-rec-btn");
+        if (viewBtn) {
+          openRecordModal(viewBtn.dataset.id).catch((err) => toast(err.message, "err"));
+        }
+      });
+
+      // Modal & Lightbox close
+      $("btn-close-modal").addEventListener("click", () => $("detail-modal").classList.add("hidden"));
+      $("detail-modal").addEventListener("click", (e) => {
+        if (e.target === $("detail-modal")) $("detail-modal").classList.add("hidden");
+      });
+      $("photo-lightbox").addEventListener("click", () => $("photo-lightbox").classList.add("hidden"));
+      document.addEventListener("keydown", (e) => {
+        if (e.key === "Escape") {
+          $("photo-lightbox").classList.add("hidden");
+          $("detail-modal").classList.add("hidden");
+        }
+      });
+
+      // Logs controls
+      $("log-search").addEventListener("input", renderLogs);
+      $("log-level").addEventListener("change", renderLogs);
+      $("log-source").addEventListener("change", renderLogs);
+      $("btn-clear-logs").addEventListener("click", () => { state.logs = []; renderLogs(); });
+      $("btn-download-logs").addEventListener("click", () => {
+        const txt = state.logs.map((l) => `${l.ts} [${l.level}] [${l.source}] ${l.message}`).join("\n");
+        const blob = new Blob([txt], { type: "text/plain;charset=utf-8" });
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = `bot-anulados-logs-${new Date().toISOString().slice(0, 10)}.txt`;
+        a.click();
+        URL.revokeObjectURL(a.href);
+      });
+
+      // Learning tab
+      $("lrn-tipo").addEventListener("change", () => {
+        const isMotivo = $("lrn-tipo").value === "motivo_patron";
+        $("lrn-target-text-wrap").classList.toggle("hidden", isMotivo);
+        $("lrn-target-motivo-wrap").classList.toggle("hidden", !isMotivo);
+        if ($("lrn-tipo").value === "pdv_alias") ensureCatalogCache();
+      });
+      $("learning-form").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        try {
+          const tipo = $("lrn-tipo").value;
+          const patron = $("lrn-patron").value.trim();
+          const valor_objetivo = tipo === "motivo_patron"
+            ? `${$("lrn-motivo").value}|${$("lrn-nota").value}`
+            : $("lrn-valor-text").value.trim();
+          await api("/api/learning", {
+            method: "POST",
+            body: JSON.stringify({
+              tipo,
+              zona: $("lrn-zona").value,
+              patron,
+              valor_objetivo,
+              etiqueta: $("lrn-etiqueta").value.trim()
+            })
+          });
+          $("lrn-patron").value = "";
+          $("lrn-valor-text").value = "";
+          $("lrn-etiqueta").value = "";
+          toast("Regla de aprendizaje guardada", "ok");
+          loadLearning();
+        } catch (err) {
+          toast(err.message, "err");
+        }
+      });
+      $("lrn-filter-tipo").addEventListener("change", loadLearning);
+      $("lrn-filter-zona").addEventListener("change", loadLearning);
+      $("btn-refresh-learning").addEventListener("click", loadLearning);
+
+      $("learning-tbody").addEventListener("click", async (e) => {
+        const tog = e.target.closest(".lrn-toggle-btn");
+        if (tog) {
+          const active = tog.dataset.active === "1";
+          await api(`/api/learning/${tog.dataset.id}/toggle`, {
+            method: "POST",
+            body: JSON.stringify({ activo: !active })
+          });
+          loadLearning();
+          return;
+        }
+        const del = e.target.closest(".lrn-del-btn");
+        if (del) {
+          if (!window.confirm("¿Eliminar esta regla aprendida?")) return;
+          await api(`/api/learning/${del.dataset.id}`, { method: "DELETE" });
+          toast("Regla eliminada", "ok");
+          loadLearning();
+        }
+      });
+
+      // Catalog search
+      let catTimer = null;
+      $("cat-search").addEventListener("input", () => {
+        clearTimeout(catTimer);
+        catTimer = setTimeout(loadCatalog, 250);
+      });
+      $("cat-zona").addEventListener("change", loadCatalog);
     }
 
-    async function bootstrapApp() {
-      const auth = await (await fetch('/api/auth/me')).json();
-      if (auth.auth_required && !auth.authenticated) {
-        showLogin(true);
-        return;
-      }
-      showLogin(false);
-      const [statusData, logsData] = await Promise.all([
-        apiFetch('/api/status'),
-        apiFetch('/api/logs'),
-      ]);
-      renderStatus(statusData);
-      logEntries = logsData.items || [];
-      renderLogs();
-      await loadStatsAndRecent();
-      connectSse();
-    }
-
-    document.getElementById('recSearch').addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') loadRecords(0);
-    });
-    document.getElementById('catSearch').addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') loadCatalog();
-    });
-
-    setInterval(() => {
-      if (document.getElementById('appShell').style.display !== 'none') {
-        apiFetch('/api/status').then(renderStatus).catch(() => {});
-      }
-    }, 15000);
-
-    bootstrapApp().catch((err) => {
-      console.error(err);
-    });
+    initThemeAndSidebar();
+    populateLearningSelects();
+    bindEvents();
+    boot();
   </script>
 </body>
 </html>
