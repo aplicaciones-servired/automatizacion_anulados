@@ -199,23 +199,18 @@ El proyecto incluye [Dockerfile](file:///d:/proyectos_new/automatizacion_anulado
 
 ### 2.5.2 Despliegue con Jenkins, Nginx y Cloudflare
 
-1. **Carpeta fija de persistencia en Ubuntu** (fuera del workspace temporal de Jenkins):
-   ```bash
-   sudo mkdir -p /opt/bot-anulados/{data/fotos,data/wwebjs_auth,logs,catalogos}
-   sudo chown -R jenkins:jenkins /opt/bot-anulados
-   cp .env.example /opt/bot-anulados/.env   # Edita credenciales, grupos y DASHBOARD_PASSWORD
-   cp catalogos/puntos_venta.csv /opt/bot-anulados/catalogos/puntos_venta.csv
-   ```
-2. **Nginx como proxy reverso** usando [deploy/nginx-bot-anulados.conf](file:///d:/proyectos_new/automatizacion_anulados/deploy/nginx-bot-anulados.conf):
-   - Cambia `bot-anulados.tudominio.com` por tu subdominio real y coloca tu certificado Origin de Cloudflare en `/etc/ssl/cloudflare/origin.pem` y `/etc/ssl/cloudflare/origin.key`.
-   - Cópialo a `/etc/nginx/sites-available/bot-anulados.conf`, enlázalo en `sites-enabled/` y recarga Nginx (`sudo nginx -t && sudo systemctl reload nginx`).
-   - El bloque `location = /api/events` ya trae `proxy_buffering off;` y `X-Accel-Buffering: no` para que el QR y los logs en vivo (SSE) lleguen sin retraso.
+1. **Carpeta fija de persistencia en Ubuntu** (fuera del workspace temporal de Jenkins, con permisos propios del usuario `jenkins`):
+   - El pipeline crea automáticamente `/var/lib/jenkins/bot-anulados/{data/fotos,data/wwebjs_auth,logs,catalogos}`.
+   - Para las variables de entorno (`.env`), sube tu archivo `.env` en **Jenkins → Administrar Jenkins → Credentials → Add Credentials** como **Kind: `Secret file`** con **ID: `bot-anulados-env`** (o créalo manualmente en `/var/lib/jenkins/bot-anulados/.env` con `chmod 600`).
+2. **Nginx como proxy reverso** usando **Nginx Proxy Manager** o [deploy/nginx-bot-anulados.conf](file:///d:/proyectos_new/automatizacion_anulados/deploy/nginx-bot-anulados.conf):
+   - En Nginx Proxy Manager apunta al host `10.98.98.116` (o el nombre del servicio en red Docker) y puerto `8080`, activando **Websockets Support** y desactivando **Cache Assets**.
+   - El bloque `location = /api/events` con `proxy_buffering off;` y `X-Accel-Buffering: no` evita que el QR y los logs en vivo (SSE) se congelen.
 3. **Cloudflare:**
-   - **Opción A (Proxy SSL naranja):** apunta tu registro DNS a la IP del servidor Ubuntu con modo **SSL/TLS → Full (Strict)** (opcional: protege la URL con **Cloudflare Access / Zero Trust**).
-   - **Opción B (Cloudflare Tunnel sin abrir puertos 80/443):** usa [deploy/cloudflared-config.example.yml](file:///d:/proyectos_new/automatizacion_anulados/deploy/cloudflared-config.example.yml) apuntando a `http://127.0.0.1:8080`.
+   - **Opción A (Proxy SSL naranja):** apunta tu registro DNS a la IP pública del servidor con modo **SSL/TLS → Full (Strict)** (opcional: protege la URL con **Cloudflare Access / Zero Trust**).
+   - **Opción B (Solo DNS / IP privada o Cloudflare Tunnel):** para IPs privadas (`Solo DNS`) usa certificado Let's Encrypt con **DNS Challenge → Cloudflare**, o usa [deploy/cloudflared-config.example.yml](file:///d:/proyectos_new/automatizacion_anulados/deploy/cloudflared-config.example.yml) apuntando a `http://127.0.0.1:8080`.
 4. **Jenkins:**
    - Crea un Pipeline en Jenkins apuntando al repositorio y al archivo [Jenkinsfile](file:///d:/proyectos_new/automatizacion_anulados/Jenkinsfile) (asegúrate de que el usuario `jenkins` pertenezca al grupo `docker`).
-   - En cada ejecución, Jenkins construye la imagen, corre `node --check` y `unittest` dentro del contenedor, despliega con `DASHBOARD_BIND=127.0.0.1` y verifica `http://127.0.0.1:8080/api/health`.
+   - En cada ejecución, Jenkins crea la carpeta persistente en `/var/lib/jenkins/bot-anulados`, copia la credencial `bot-anulados-env`, construye la imagen, corre `node --check` y `unittest` dentro del contenedor, despliega con `COMPOSE_PROJECT_NAME=bot-anulados` y `DASHBOARD_BIND=0.0.0.0`, y verifica `http://127.0.0.1:8080/api/health`.
 
 ---
 

@@ -7,13 +7,14 @@ pipeline {
     }
 
     environment {
-        APP_DATA_ROOT     = '/opt/bot-anulados'
-        BOT_ENV_FILE      = '/opt/bot-anulados/.env'
-        BOT_DATA_DIR      = '/opt/bot-anulados/data'
-        BOT_LOGS_DIR      = '/opt/bot-anulados/logs'
-        BOT_CATALOGOS_DIR = '/opt/bot-anulados/catalogos'
-        DASHBOARD_BIND    = '127.0.0.1'
-        DASHBOARD_PORT    = '8080'
+        COMPOSE_PROJECT_NAME = 'bot-anulados'
+        APP_DATA_ROOT        = '/var/lib/jenkins/bot-anulados'
+        BOT_ENV_FILE         = '/var/lib/jenkins/bot-anulados/.env'
+        BOT_DATA_DIR         = '/var/lib/jenkins/bot-anulados/data'
+        BOT_LOGS_DIR         = '/var/lib/jenkins/bot-anulados/logs'
+        BOT_CATALOGOS_DIR    = '/var/lib/jenkins/bot-anulados/catalogos'
+        DASHBOARD_BIND       = '0.0.0.0'
+        DASHBOARD_PORT       = '8080'
     }
 
     stages {
@@ -25,8 +26,24 @@ pipeline {
                     if [ ! -f "${BOT_CATALOGOS_DIR}/puntos_venta.csv" ] && [ -f "catalogos/puntos_venta.csv" ]; then
                         cp "catalogos/puntos_venta.csv" "${BOT_CATALOGOS_DIR}/puntos_venta.csv"
                     fi
+                '''
+                script {
+                    try {
+                        withCredentials([file(credentialsId: 'bot-anulados-env', variable: 'ENV_SECRET_FILE')]) {
+                            sh '''
+                                set -e
+                                cp "$ENV_SECRET_FILE" "$BOT_ENV_FILE"
+                                chmod 600 "$BOT_ENV_FILE"
+                            '''
+                        }
+                    } catch (err) {
+                        echo "Credencial Secret file 'bot-anulados-env' no configurada en Jenkins; se usará ${BOT_ENV_FILE} si ya existe en el servidor."
+                    }
+                }
+                sh '''
+                    set -e
                     if [ ! -f "${BOT_ENV_FILE}" ]; then
-                        echo "ERROR: Falta ${BOT_ENV_FILE}. Copia .env.example a ${BOT_ENV_FILE} y configura tus credenciales."
+                        echo "ERROR: Falta ${BOT_ENV_FILE}. Sube tu .env en Jenkins como Secret file con ID 'bot-anulados-env' o créalo manualmente en ${BOT_ENV_FILE}."
                         exit 1
                     fi
                 '''
@@ -43,10 +60,7 @@ pipeline {
             steps {
                 sh '''
                     set -e
-                    docker compose run --rm --no-deps bot-anulados sh -c "\
-                        node --check wa_bridge/index.js && \
-                        node --check wa_bridge/dashboard.js && \
-                        /opt/venv/bin/python -m unittest discover -s tests -v"
+                    docker compose run --rm --no-deps bot-anulados sh -c 'node --check wa_bridge/index.js && node --check wa_bridge/dashboard.js && /opt/venv/bin/python -m unittest discover -s tests -v'
                 '''
             }
         }
