@@ -1,6 +1,7 @@
+import { ToastManager } from "../components/ToastManager.js";
 import { ApiClient } from "../core/ApiClient.js";
 import { Formatters } from "../core/Formatters.js";
-import type { BotStatus, TabId } from "../types/api.js";
+import type { AlertSettings, BotStatus, TabId } from "../types/api.js";
 import { BaseView } from "./BaseView.js";
 
 export class ConfigView extends BaseView {
@@ -8,12 +9,14 @@ export class ConfigView extends BaseView {
   readonly title = "Configuración y Catálogo PDV";
 
   private readonly api: ApiClient;
+  private readonly toast: ToastManager;
   private readonly getStatus: () => BotStatus | null;
   private searchTimer: number | undefined;
 
-  constructor(api: ApiClient, getStatus: () => BotStatus | null) {
+  constructor(api: ApiClient, toast: ToastManager, getStatus: () => BotStatus | null) {
     super();
     this.api = api;
+    this.toast = toast;
     this.getStatus = getStatus;
   }
 
@@ -23,11 +26,48 @@ export class ConfigView extends BaseView {
       this.searchTimer = window.setTimeout(() => void this.loadCatalog(), 250);
     });
     Formatters.byId<HTMLSelectElement>("cat-zona").addEventListener("change", () => void this.loadCatalog());
+
+    Formatters.byId<HTMLFormElement>("alert-settings-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const saveBtn = Formatters.byId<HTMLButtonElement>("btn-save-alerts");
+      saveBtn.disabled = true;
+      try {
+        const res = await this.api.saveAlertSettings({
+          primary: Formatters.byId<HTMLInputElement>("alert-primary").value.trim(),
+          offhours_39628: Formatters.byId<HTMLInputElement>("alert-39628").value.trim(),
+          offhours_39627: Formatters.byId<HTMLInputElement>("alert-39627").value.trim(),
+        });
+        this.renderAlertSettings(res.settings);
+        this.toast.show("Números de alerta guardados correctamente", "ok");
+      } catch (err) {
+        this.toast.show(err instanceof Error ? err.message : String(err), "err");
+      } finally {
+        saveBtn.disabled = false;
+      }
+    });
   }
 
   onActivate(): Promise<void> {
     this.renderConfig();
-    return this.loadCatalog();
+    return Promise.all([this.loadAlertSettings(), this.loadCatalog()]).then(() => undefined);
+  }
+
+  async loadAlertSettings(): Promise<void> {
+    const res = await this.api.getAlertSettings();
+    this.renderAlertSettings(res.settings);
+  }
+
+  private renderAlertSettings(settings: AlertSettings): void {
+    Formatters.byId<HTMLInputElement>("alert-primary").value = settings.primary || "";
+    Formatters.byId<HTMLInputElement>("alert-39628").value = settings.offhours_39628 || "";
+    Formatters.byId<HTMLInputElement>("alert-39627").value = settings.offhours_39627 || "";
+
+    const pill = Formatters.byId<HTMLElement>("alert-schedule-pill");
+    const isPrimary = Boolean(settings.primary_schedule_active);
+    pill.className = `pill ${isPrimary ? "pill-ok" : "pill-warn"}`;
+    pill.innerHTML = `<span class="dot"></span><span>${
+      isPrimary ? "Horario principal activo" : "Fuera de horario / Domingo (por zona)"
+    }</span>`;
   }
 
   renderConfig(): void {
@@ -41,7 +81,9 @@ export class ConfigView extends BaseView {
       ["Grupos configurados", cfg.wa_groups],
       ["Procesar fotos propias", cfg.wa_process_own_photos ? "Sí" : "No"],
       ["Responder en Dry Run", cfg.wa_reply_in_dry_run ? "Sí" : "No"],
-      ["Teléfono alertas", cfg.wa_alert_phone || "Deshabilitado"],
+      ["Alerta principal (L-S)", cfg.wa_alert_phone || "Deshabilitado"],
+      ["Alerta fuera horario Jamundí", cfg.wa_alert_phone_offhours_39628 || "Deshabilitado"],
+      ["Alerta fuera horario Yumbo", cfg.wa_alert_phone_offhours_39627 || "Deshabilitado"],
       ["Barrido al iniciar", cfg.wa_process_last_on_start ? "Sí" : "No"],
       ["Confianza mínima Gemini", cfg.min_confidence],
       ["Validar precio BD", cfg.require_price_match ? `Sí (±${cfg.price_tolerance_cop} COP)` : "No"],

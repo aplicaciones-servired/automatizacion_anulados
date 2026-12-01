@@ -53,6 +53,8 @@ export interface BotConfig {
   wa_process_own_photos?: boolean;
   wa_reply_in_dry_run?: boolean;
   wa_alert_phone?: string;
+  wa_alert_phone_offhours_39628?: string;
+  wa_alert_phone_offhours_39627?: string;
   wa_process_last_on_start?: boolean;
   min_confidence?: number;
   require_price_match?: boolean;
@@ -186,4 +188,18 @@ export interface LogItem {
 
 export interface LogsResponse {
   items: LogItem[];
+}
+
+export interface AlertSettings {
+  primary: string;
+  offhours_39628: string;
+  offhours_39627: string;
+  primary_schedule_active?: boolean;
+  schedule_label?: string;
+}
+
+export interface SaveAlertSettingsPayload {
+  primary: string;
+  offhours_39628: string;
+  offhours_39627: string;
 }

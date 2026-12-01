@@ -1,4 +1,5 @@
 import type {
+  AlertSettings,
   AuthMeResponse,
   BotStatus,
   CatalogResponse,
@@ -9,6 +10,7 @@ import type {
   LogsResponse,
   RecordItem,
   RecordsResponse,
+  SaveAlertSettingsPayload,
   StatsResponse,
 } from "../types/api.js";
 
@@ -136,5 +138,16 @@ export class ApiClient {
 
   sendControl(action: ControlAction): Promise<{ ok: boolean; result?: unknown; status?: BotStatus }> {
     return this.request(`/api/control/${action}`, { method: "POST" });
+  }
+
+  getAlertSettings(): Promise<{ settings: AlertSettings }> {
+    return this.request("/api/settings/alerts");
+  }
+
+  saveAlertSettings(payload: SaveAlertSettingsPayload): Promise<{ ok: boolean; settings: AlertSettings }> {
+    return this.request("/api/settings/alerts", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
   }
 }

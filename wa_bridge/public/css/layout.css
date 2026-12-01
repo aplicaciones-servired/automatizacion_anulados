@@ -137,6 +137,11 @@ html[data-theme="light"] .top-shell {
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 14px;
 }
+.grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
 .grid-2 {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -157,7 +162,7 @@ html[data-theme="light"] .top-shell {
 @media (max-width: 860px) {
   .topbar, .nav-list { padding-left: 14px; padding-right: 14px; }
   .modal-grid { grid-template-columns: 1fr; }
-  .grid-2, .kv-list { grid-template-columns: 1fr; }
+  .grid-2, .grid-3, .kv-list { grid-template-columns: 1fr; }
   .content { padding: 14px; }
 }
 @media (max-width: 540px) {

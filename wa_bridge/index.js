@@ -404,13 +404,15 @@ async function main() {
       }
     }
 
-    if (result.alert_text && config.wa_alert_phone && activeClient) {
-      const cleanPhone = String(config.wa_alert_phone).replace(/\D/g, '');
+    const targetAlertPhone = result.alert_phone || config.wa_alert_phone;
+    if (result.alert_text && targetAlertPhone && activeClient) {
+      const cleanPhone = String(targetAlertPhone).replace(/\D/g, '');
       if (cleanPhone) {
         const alertJid = `${cleanPhone}@c.us`;
+        const routeInfo = result.alert_route ? ` (${result.alert_route})` : '';
         try {
           await activeClient.sendMessage(alertJid, result.alert_text);
-          logInfo(`Alerta privada enviada a ${cleanPhone} para msg=${waMessageId}.`);
+          logInfo(`Alerta privada enviada a ${cleanPhone}${routeInfo} para msg=${waMessageId}.`);
         } catch (alertErr) {
           logError(`Error enviando alerta privada a ${cleanPhone}: ${alertErr.message}`);
         }
@@ -696,8 +698,10 @@ async function main() {
   logInfo(`Chrome detectado: ${chromePath} (headless=${headless})`);
   logInfo(`Modo: ${config.dry_run ? 'DRY-RUN (simulación)' : 'PRODUCCIÓN (anulaciones reales)'}`);
   logInfo(`Backend: ${config.backend_mode} | Procesar fotos propias: ${config.wa_process_own_photos ? 'SÍ' : 'NO'}`);
-  if (config.wa_alert_phone) {
-    logInfo(`Alertas privadas WhatsApp activas hacia: ${config.wa_alert_phone}`);
+  if (config.wa_alert_phone || config.wa_alert_phone_offhours_39628 || config.wa_alert_phone_offhours_39627) {
+    logInfo(
+      `Alertas privadas WhatsApp: principal=${config.wa_alert_phone || 'N/A'} | fuera de horario Jamundí=${config.wa_alert_phone_offhours_39628 || 'N/A'} | Yumbo=${config.wa_alert_phone_offhours_39627 || 'N/A'}`
+    );
   }
 
   async function shutdown(signalName) {

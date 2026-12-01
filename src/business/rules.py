@@ -264,3 +264,35 @@ def validate_ticket_for_annulment(
         nota=nota,
         observaciones=(extracted.observaciones or "").strip(),
     )
+
+
+def is_primary_alert_schedule(now: datetime | None = None) -> bool:
+    """Retorna True en horario principal: Lunes a Sábado de 08:00-12:00 y 14:00-18:00 (Colombia)."""
+    current = now.replace(tzinfo=None) if now else _now_bogota()
+    if current.weekday() > 5:  # 6 = Domingo
+        return False
+    minutes = current.hour * 60 + current.minute
+    return (8 * 60 <= minutes < 12 * 60) or (14 * 60 <= minutes < 18 * 60)
+
+
+def resolve_alert_phone(
+    zona: str,
+    phones: dict[str, str],
+    now: datetime | None = None,
+) -> tuple[str, str]:
+    """Resuelve el WhatsApp de alerta según horario (principal vs fuera de horario/domingo por zona)."""
+    primary = (phones.get("primary") or "").strip()
+    off_39628 = (phones.get("offhours_39628") or "").strip()
+    off_39627 = (phones.get("offhours_39627") or "").strip()
+    zona_clean = (zona or "").strip()
+
+    if is_primary_alert_schedule(now) and primary:
+        return (primary, "Horario principal (L-S 8am-12pm / 2pm-6pm)")
+
+    if zona_clean == "39628" and off_39628:
+        return (off_39628, "Fuera de horario / Domingo -> Jamundí (39628)")
+    if zona_clean == "39627" and off_39627:
+        return (off_39627, "Fuera de horario / Domingo -> Yumbo (39627)")
+
+    fallback = primary or off_39628 or off_39627
+    return (fallback, "Respaldo disponible")

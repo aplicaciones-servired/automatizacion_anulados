@@ -162,6 +162,8 @@ function sanitizeConfig(config) {
     wa_process_own_photos: Boolean(config.wa_process_own_photos),
     wa_reply_in_dry_run: Boolean(config.wa_reply_in_dry_run),
     wa_alert_phone: config.wa_alert_phone || '',
+    wa_alert_phone_offhours_39628: config.wa_alert_phone_offhours_39628 || '',
+    wa_alert_phone_offhours_39627: config.wa_alert_phone_offhours_39627 || '',
     wa_process_last_on_start: Number(config.wa_process_last_on_start || 0),
     min_confidence: Number(config.min_confidence || 0.75),
     require_price_match: Boolean(config.require_price_match),
@@ -591,6 +593,30 @@ function createDashboardServer({ config, worker, getBotState, actions }) {
           return;
         }
         sendJson(res, 200, { ok: true });
+        return;
+      }
+
+      if (method === 'GET' && pathname === '/api/settings/alerts') {
+        const resp = await worker.sendCommand({ cmd: 'get_alert_settings' });
+        sendJson(res, 200, { settings: resp.settings || {} });
+        return;
+      }
+
+      if (method === 'POST' && pathname === '/api/settings/alerts') {
+        const body = await readJsonBody(req);
+        const resp = await worker.sendCommand({
+          cmd: 'save_alert_settings',
+          primary: body.primary || '',
+          offhours_39628: body.offhours_39628 || '',
+          offhours_39627: body.offhours_39627 || '',
+        });
+        if (resp.settings) {
+          config.wa_alert_phone = resp.settings.primary || '';
+          config.wa_alert_phone_offhours_39628 = resp.settings.offhours_39628 || '';
+          config.wa_alert_phone_offhours_39627 = resp.settings.offhours_39627 || '';
+          broadcast('status', buildStatusPayload());
+        }
+        sendJson(res, 200, { ok: true, settings: resp.settings || {} });
         return;
       }
 

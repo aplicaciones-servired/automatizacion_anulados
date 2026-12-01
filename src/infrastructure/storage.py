@@ -10,6 +10,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from src.core.config import normalize_wa_phone
+
 LEARNING_TYPES: tuple[str, ...] = ("pdv_alias", "motivo_patron", "ignorar_patron", "instruccion")
 LEARNING_ORIGINS: tuple[str, ...] = ("auto", "manual")
 _IGNORE_GUARD_KEYWORDS: tuple[str, ...] = ("ANULA", "G1S", "G1M", "QUINCENAZO", "DOMINGUERO", "NO IMPRIM")
@@ -85,6 +87,15 @@ class AuditStorage:
             )
             conn.execute(
                 "CREATE UNIQUE INDEX IF NOT EXISTS idx_aprendizaje_unique ON aprendizaje (tipo, zona, patron)"
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS configuracion (
+                    clave TEXT PRIMARY KEY,
+                    valor TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                )
+                """
             )
 
     def is_message_processed(self, wa_message_id: str) -> bool:
@@ -623,3 +634,82 @@ class AuditStorage:
             elif tipo == "ignorar_patron":
                 lines.append(f"- Mensajes con '{patron}' (sin solicitud de anulacion) deben marcarse es_anulacion=false.")
         return "\n".join(lines)
+
+    def get_setting(self, key: str, default: str = "") -> str:
+        """Lee un parámetro persistente de configuración desde SQLite."""
+        clean_key = (key or "").strip()
+        if not clean_key:
+            return default
+        with closing(self._connect()) as conn:
+            row = conn.execute(
+                "SELECT valor FROM configuracion WHERE clave = ? LIMIT 1",
+                (clean_key,),
+            ).fetchone()
+            return str(row["valor"]) if row else default
+
+    def set_setting(self, key: str, value: str) -> None:
+        """Guarda o actualiza un parámetro persistente de configuración en SQLite."""
+        clean_key = (key or "").strip()
+        if not clean_key:
+            raise ValueError("La clave de configuración es obligatoria.")
+        now = datetime.now().isoformat(timespec="seconds")
+        with closing(self._connect()) as conn, conn:
+            conn.execute(
+                """
+                INSERT INTO configuracion (clave, valor, updated_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(clave) DO UPDATE SET
+                    valor = excluded.valor,
+                    updated_at = excluded.updated_at
+                """,
+                (clean_key, str(value), now),
+            )
+
+    def get_alert_phones(
+        self,
+        *,
+        default_primary: str = "",
+        default_39628: str = "573166166514",
+        default_39627: str = "573188095393",
+    ) -> dict[str, str]:
+        """Obtiene los números de alerta WhatsApp efectivos (BD con respaldo en .env/defaults)."""
+        raw_primary = self.get_setting("wa_alert_phone_primary", default_primary)
+        raw_39628 = self.get_setting("wa_alert_phone_offhours_39628", default_39628)
+        raw_39627 = self.get_setting("wa_alert_phone_offhours_39627", default_39627)
+        return {
+            "primary": normalize_wa_phone(raw_primary) or normalize_wa_phone(default_primary),
+            "offhours_39628": normalize_wa_phone(raw_39628) or normalize_wa_phone(default_39628),
+            "offhours_39627": normalize_wa_phone(raw_39627) or normalize_wa_phone(default_39627),
+        }
+
+    def save_alert_phones(
+        self,
+        *,
+        primary: str,
+        offhours_39628: str,
+        offhours_39627: str,
+    ) -> dict[str, str]:
+        """Valida, normaliza y persiste los 3 números de alerta en SQLite."""
+        values = {
+            "wa_alert_phone_primary": (primary or "").strip(),
+            "wa_alert_phone_offhours_39628": (offhours_39628 or "").strip(),
+            "wa_alert_phone_offhours_39627": (offhours_39627 or "").strip(),
+        }
+        normalized: dict[str, str] = {}
+        for db_key, raw in values.items():
+            if raw == "":
+                normalized[db_key] = ""
+                continue
+            phone = normalize_wa_phone(raw)
+            if not phone:
+                raise ValueError(f"Número de WhatsApp inválido: '{raw}'. Use 10 dígitos (ej. 3166166514) o con prefijo 57.")
+            normalized[db_key] = phone
+
+        for db_key, phone in normalized.items():
+            self.set_setting(db_key, phone)
+
+        return {
+            "primary": normalized["wa_alert_phone_primary"],
+            "offhours_39628": normalized["wa_alert_phone_offhours_39628"],
+            "offhours_39627": normalized["wa_alert_phone_offhours_39627"],
+        }

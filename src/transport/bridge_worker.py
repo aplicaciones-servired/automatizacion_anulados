@@ -11,6 +11,7 @@ from typing import Any
 from src.core.config import Settings
 from src.infrastructure.db_backend import create_backend_client
 from src.business.processor import AnnulmentProcessor, format_alert_message
+from src.business.rules import is_primary_alert_schedule, resolve_alert_phone
 from src.infrastructure.storage import AuditStorage
 
 logger = logging.getLogger("bridge_worker")
@@ -35,6 +36,41 @@ def configure_worker_logging(logs_dir: Path) -> None:
 
     for noisy in ("httpx", "httpcore", "urllib3"):
         logging.getLogger(noisy).setLevel(logging.WARNING)
+
+
+def _get_current_alert_settings(processor: AnnulmentProcessor) -> dict[str, Any]:
+    settings = getattr(processor, "settings", None)
+    raw_primary = getattr(settings, "wa_alert_phone", "")
+    raw_39628 = getattr(settings, "wa_alert_phone_offhours_39628", "573166166514")
+    raw_39627 = getattr(settings, "wa_alert_phone_offhours_39627", "573188095393")
+    def_primary = raw_primary if isinstance(raw_primary, str) else ""
+    def_39628 = raw_39628 if isinstance(raw_39628, str) else "573166166514"
+    def_39627 = raw_39627 if isinstance(raw_39627, str) else "573188095393"
+
+    get_phones = getattr(getattr(processor, "storage", None), "get_alert_phones", None)
+    raw_phones = (
+        get_phones(
+            default_primary=def_primary,
+            default_39628=def_39628,
+            default_39627=def_39627,
+        )
+        if callable(get_phones)
+        else None
+    )
+    phones = (
+        raw_phones
+        if isinstance(raw_phones, dict)
+        else {
+            "primary": def_primary,
+            "offhours_39628": def_39628,
+            "offhours_39627": def_39627,
+        }
+    )
+    return {
+        **phones,
+        "primary_schedule_active": is_primary_alert_schedule(),
+        "schedule_label": "Lunes a Sábado · 8:00 a 12:00 y 14:00 a 18:00 (hora Colombia)",
+    }
 
 
 def emit_json(payload: dict[str, Any]) -> None:
@@ -104,12 +140,19 @@ def handle_command(
                 remitente=remitente,
                 texto_mensaje=texto_mensaje,
             )
+            alert_phone = ""
+            alert_route = ""
+            if alert_text:
+                phones = _get_current_alert_settings(processor)
+                alert_phone, alert_route = resolve_alert_phone(zona, phones)
 
             return {
                 "type": "result",
                 "id": req_id,
                 "reply_text": reply_text,
                 "alert_text": alert_text,
+                "alert_phone": alert_phone,
+                "alert_route": alert_route,
                 "outcomes": [outcome.model_dump() for outcome in outcomes],
             }
 
@@ -233,6 +276,31 @@ def handle_command(
                 "ok": ok,
             }
 
+        if action == "get_alert_settings":
+            return {
+                "type": "alert_settings",
+                "id": req_id,
+                "settings": _get_current_alert_settings(processor),
+            }
+
+        if action == "save_alert_settings":
+            saved = processor.storage.save_alert_phones(
+                primary=str(cmd.get("primary") or ""),
+                offhours_39628=str(cmd.get("offhours_39628") or ""),
+                offhours_39627=str(cmd.get("offhours_39627") or ""),
+            )
+            log.info(
+                "Números de alerta actualizados: principal=%s | Jamundi(39628)=%s | Yumbo(39627)=%s",
+                saved["primary"] or "<vacío>",
+                saved["offhours_39628"] or "<vacío>",
+                saved["offhours_39627"] or "<vacío>",
+            )
+            return {
+                "type": "alert_settings_saved",
+                "id": req_id,
+                "settings": _get_current_alert_settings(processor),
+            }
+
         return {
             "type": "error",
             "id": req_id,
@@ -258,6 +326,8 @@ def build_ready_config(settings: Settings) -> dict[str, Any]:
         "wa_process_own_photos": settings.wa_process_own_photos,
         "wa_reply_in_dry_run": settings.wa_reply_in_dry_run,
         "wa_alert_phone": settings.wa_alert_phone,
+        "wa_alert_phone_offhours_39628": settings.wa_alert_phone_offhours_39628,
+        "wa_alert_phone_offhours_39627": settings.wa_alert_phone_offhours_39627,
         "wa_process_last_on_start": settings.wa_process_last_on_start,
         "min_confidence": settings.min_confidence,
         "require_price_match": settings.require_price_match,

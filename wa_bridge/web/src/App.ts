@@ -39,7 +39,7 @@ export class DashboardApp {
     this.recordsView = new RecordsView(this.api, (recent) => this.panelView.renderRecent(recent));
     this.logsView = new LogsView(this.api);
     this.learningView = new LearningView(this.api, this.toast);
-    this.configView = new ConfigView(this.api, () => this.status);
+    this.configView = new ConfigView(this.api, this.toast, () => this.status);
 
     this.views = new Map<TabId, BaseView>([
       ["panel", this.panelView],

@@ -71,6 +71,8 @@ class Settings:
     wa_process_own_photos: bool
     wa_headless: bool
     wa_alert_phone: str
+    wa_alert_phone_offhours_39628: str
+    wa_alert_phone_offhours_39627: str
     wa_process_last_on_start: int
     min_confidence: float
     require_price_match: bool
@@ -155,6 +157,12 @@ class Settings:
             wa_process_own_photos=_as_bool(get("WA_PROCESS_OWN_PHOTOS", "true"), True),
             wa_headless=_as_bool(get("WA_HEADLESS", "false"), False),
             wa_alert_phone=normalize_wa_phone(get("WA_ALERT_PHONE", "")),
+            wa_alert_phone_offhours_39628=normalize_wa_phone(
+                get("WA_ALERT_PHONE_OFFHOURS_39628", get("WA_ALERT_PHONE_OFFHOURS_JAMUNDI", "3166166514"))
+            ),
+            wa_alert_phone_offhours_39627=normalize_wa_phone(
+                get("WA_ALERT_PHONE_OFFHOURS_39627", get("WA_ALERT_PHONE_OFFHOURS_YUMBO", "3188095393"))
+            ),
             wa_process_last_on_start=max(0, int(get("WA_PROCESS_LAST_ON_START", "2") or "2")),
             min_confidence=float(get("MIN_CONFIDENCE", "0.75") or "0.75"),
             require_price_match=_as_bool(get("REQUIRE_PRICE_MATCH", "true"), True),
