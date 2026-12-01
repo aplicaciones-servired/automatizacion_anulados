@@ -1,0 +1,189 @@
+export const VALID_MOTIVOS: readonly string[] = [
+  "NO IMPRESO",
+  "MAL IMPRESO",
+  "BIEN IMPRESO",
+  "EN BLANCO",
+  "PROMOCIONAL",
+];
+
+export const VALID_NOTAS: readonly string[] = [
+  "No imprimio la serie",
+  "Impresion incompleta (termino de rollo)",
+  "Informacion remontada",
+  "Informacion incompleta",
+  "Error en el valor del formulario",
+  "Error en el numero de serie",
+  "Error en la loteria",
+  "Formulario impreso en papel blanco",
+  "Serie ilegible",
+  "Formulario cortado o danado",
+  "Formulario no llego fisico",
+  "Impreso en lapiz",
+  "Otros",
+];
+
+export type TabId = "panel" | "charts" | "records" | "logs" | "learning" | "config";
+export type ControlAction = "pause" | "resume" | "catchup" | "restart" | "logout";
+export type ToastKind = "info" | "ok" | "warn" | "err";
+export type LearningTipo = "instruccion" | "motivo_patron" | "pdv_alias" | "ignorar_patron";
+
+export interface AuthMeResponse {
+  auth_required: boolean;
+  authenticated: boolean;
+}
+
+export interface MonitoredGroup {
+  name: string;
+  zona: string;
+}
+
+export interface CurrentQueueItem {
+  grupo?: string;
+  zona?: string;
+  remitente?: string;
+  wa_message_id?: string;
+}
+
+export interface BotConfig {
+  backend_mode?: string;
+  bot_db_user_label?: string;
+  dry_run?: boolean;
+  gemini_model?: string;
+  wa_groups?: string;
+  wa_process_own_photos?: boolean;
+  wa_reply_in_dry_run?: boolean;
+  wa_alert_phone?: string;
+  wa_process_last_on_start?: boolean;
+  min_confidence?: number;
+  require_price_match?: boolean;
+  price_tolerance_cop?: number;
+  dashboard_host?: string;
+  dashboard_port?: number;
+  auth_enabled?: boolean;
+}
+
+export interface BotStatus {
+  status: string;
+  qr_svg?: string;
+  qr_updated_at?: string | null;
+  paused?: boolean;
+  queue_length?: number;
+  current_item?: CurrentQueueItem | null;
+  monitored_groups?: MonitoredGroup[];
+  last_error?: string;
+  started_at?: string;
+  uptime_sec?: number;
+  config?: BotConfig;
+}
+
+export interface ZoneStat {
+  total: number;
+  anulados: number;
+  valor_anulado: number;
+}
+
+export interface DailyStat {
+  day: string;
+  total: number;
+  anulados: number;
+  fallos: number;
+}
+
+export interface StatsResponse {
+  total: number;
+  today_total: number;
+  by_estado: Record<string, number>;
+  today_by_estado: Record<string, number>;
+  by_zona: Record<string, ZoneStat>;
+  valor_anulado_total: number;
+  valor_anulado_hoy: number;
+  daily_7d: DailyStat[];
+}
+
+export interface RecordItem {
+  id: number;
+  created_at: string;
+  wa_message_id?: string;
+  grupo: string;
+  zona: string;
+  remitente?: string;
+  foto_path?: string;
+  foto_name?: string;
+  texto_mensaje?: string;
+  serie?: string;
+  numero?: string;
+  motivo?: string;
+  nota?: string;
+  observaciones?: string;
+  valor?: number;
+  estado: string;
+  codigo_generado?: string;
+  detalle?: string;
+}
+
+export interface RecordsResponse {
+  total: number;
+  items: RecordItem[];
+}
+
+export interface CatalogItem {
+  zona: string;
+  codigo_pdv: string;
+  nombre_pdv: string;
+  subzona?: string;
+  direccion?: string;
+}
+
+export interface CatalogResponse {
+  total: number;
+  items: CatalogItem[];
+}
+
+export interface LearningRule {
+  id: number;
+  created_at?: string;
+  updated_at?: string;
+  tipo: LearningTipo | string;
+  origen: string;
+  zona: string;
+  patron: string;
+  valor_objetivo: string;
+  etiqueta?: string;
+  solicitud_id?: number | null;
+  hits: number;
+  activo: number | boolean;
+}
+
+export interface LearningSummary {
+  total: number;
+  active: number;
+  total_hits: number;
+  by_tipo?: Record<string, number>;
+  by_origen?: Record<string, number>;
+}
+
+export interface LearningResponse {
+  summary: LearningSummary;
+  items: LearningRule[];
+}
+
+export interface CreateLearningPayload {
+  tipo: LearningTipo | string;
+  zona: string;
+  patron: string;
+  valor_objetivo: string;
+  etiqueta?: string;
+  solicitud_id?: number | null;
+}
+
+export interface LogItem {
+  id?: number;
+  ts: string;
+  level: string;
+  source: string;
+  message: string;
+}
+
+export interface LogsResponse {
+  items: LogItem[];
+}

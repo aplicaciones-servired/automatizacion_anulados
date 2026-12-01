@@ -33,6 +33,7 @@ referencias/
 
 # === Dependencias, cachés y entorno local ===
 node_modules/
+wa_bridge/public/js/
 __pycache__/
 *.pyc
 *.pyo

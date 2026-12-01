@@ -1,0 +1,140 @@
+import type {
+  AuthMeResponse,
+  BotStatus,
+  CatalogResponse,
+  ControlAction,
+  CreateLearningPayload,
+  LearningResponse,
+  LearningRule,
+  LogsResponse,
+  RecordItem,
+  RecordsResponse,
+  StatsResponse,
+} from "../types/api.js";
+
+export class ApiClient {
+  private readonly onUnauthorized: () => void;
+
+  constructor(onUnauthorized: () => void) {
+    this.onUnauthorized = onUnauthorized;
+  }
+
+  private async request<T>(url: string, init: RequestInit = {}): Promise<T> {
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+      ...((init.headers as Record<string, string> | undefined) || {}),
+    };
+    const res = await fetch(url, {
+      credentials: "same-origin",
+      ...init,
+      headers,
+    });
+    if (res.status === 401) {
+      this.onUnauthorized();
+      throw new Error("Sesión expirada");
+    }
+    const data = (await res.json().catch(() => ({}))) as T & { error?: string };
+    if (!res.ok) {
+      throw new Error(data.error || `Error HTTP ${res.status}`);
+    }
+    return data;
+  }
+
+  async getAuthMe(): Promise<AuthMeResponse> {
+    const res = await fetch("/api/auth/me", { credentials: "same-origin" });
+    return (await res.json()) as AuthMeResponse;
+  }
+
+  async login(password: string): Promise<{ ok: boolean }> {
+    const res = await fetch("/api/login", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ password }),
+    });
+    const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+    if (!res.ok) {
+      throw new Error(data.error || `Error HTTP ${res.status}`);
+    }
+    return { ok: Boolean(data.ok) };
+  }
+
+  logout(): Promise<{ ok: boolean }> {
+    return this.request("/api/logout", { method: "POST" });
+  }
+
+  getStatus(): Promise<BotStatus> {
+    return this.request("/api/status");
+  }
+
+  getStats(): Promise<StatsResponse> {
+    return this.request("/api/stats");
+  }
+
+  getLogs(): Promise<LogsResponse> {
+    return this.request("/api/logs");
+  }
+
+  getRecords(params: {
+    estado?: string;
+    zona?: string;
+    search?: string;
+    limit?: number;
+    offset?: number;
+  }): Promise<RecordsResponse> {
+    const qs = new URLSearchParams({
+      estado: params.estado || "",
+      zona: params.zona || "",
+      search: params.search || "",
+      limit: String(params.limit ?? 25),
+      offset: String(params.offset ?? 0),
+    });
+    return this.request(`/api/records?${qs.toString()}`);
+  }
+
+  getRecord(id: number | string): Promise<RecordItem> {
+    return this.request(`/api/records/${encodeURIComponent(String(id))}`);
+  }
+
+  getCatalog(params: { zona?: string; search?: string; limit?: number }): Promise<CatalogResponse> {
+    const qs = new URLSearchParams({
+      zona: params.zona || "",
+      search: params.search || "",
+      limit: String(params.limit ?? 200),
+    });
+    return this.request(`/api/catalog?${qs.toString()}`);
+  }
+
+  getLearning(params: { tipo?: string; zona?: string; limit?: number }): Promise<LearningResponse> {
+    const qs = new URLSearchParams({
+      tipo: params.tipo || "",
+      zona: params.zona || "",
+      limit: String(params.limit ?? 250),
+    });
+    return this.request(`/api/learning?${qs.toString()}`);
+  }
+
+  createLearning(payload: CreateLearningPayload): Promise<{ ok: boolean; item: LearningRule }> {
+    return this.request("/api/learning", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  toggleLearning(id: number | string, activo: boolean): Promise<{ ok: boolean }> {
+    return this.request(`/api/learning/${encodeURIComponent(String(id))}/toggle`, {
+      method: "POST",
+      body: JSON.stringify({ activo }),
+    });
+  }
+
+  deleteLearning(id: number | string): Promise<{ ok: boolean }> {
+    return this.request(`/api/learning/${encodeURIComponent(String(id))}`, {
+      method: "DELETE",
+    });
+  }
+
+  sendControl(action: ControlAction): Promise<{ ok: boolean; result?: unknown; status?: BotStatus }> {
+    return this.request(`/api/control/${action}`, { method: "POST" });
+  }
+}

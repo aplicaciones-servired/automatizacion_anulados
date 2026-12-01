@@ -46,10 +46,11 @@ RUN python3 -m venv /opt/venv \
     && /opt/venv/bin/pip install --no-cache-dir -r requirements-docker.txt
 
 COPY wa_bridge/package.json wa_bridge/package-lock.json ./wa_bridge/
-RUN cd wa_bridge && npm ci --omit=dev --ignore-scripts
+RUN cd wa_bridge && npm ci --ignore-scripts
 
 COPY src/ ./src/
 COPY wa_bridge/ ./wa_bridge/
+RUN cd wa_bridge && npm run build:web && npm prune --omit=dev
 COPY catalogos/ ./catalogos/
 COPY tests/ ./tests/
 COPY docs/ ./docs/

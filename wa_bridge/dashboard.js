@@ -9,10 +9,44 @@ const path = require('path');
 const QRCode = require('qrcode-terminal/vendor/QRCode');
 const QRErrorCorrectLevel = require('qrcode-terminal/vendor/QRCode/QRErrorCorrectLevel');
 
-const PUBLIC_INDEX_PATH = path.join(__dirname, 'public', 'index.html');
+const PUBLIC_DIR = path.join(__dirname, 'public');
+const PUBLIC_INDEX_PATH = path.join(PUBLIC_DIR, 'index.html');
+const STATIC_MIME_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.mjs': 'application/javascript; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.json': 'application/json; charset=utf-8',
+  '.png': 'image/png',
+  '.ico': 'image/x-icon',
+};
 const COOKIE_NAME = 'bot_anulados_session';
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const MAX_LOGS = 300;
+
+function serveStaticAsset(res, pathname) {
+  const rel = pathname.replace(/^\/+/, '');
+  const resolved = path.resolve(PUBLIC_DIR, rel);
+  const publicPrefix = PUBLIC_DIR.endsWith(path.sep) ? PUBLIC_DIR : `${PUBLIC_DIR}${path.sep}`;
+  if (resolved !== PUBLIC_DIR && !resolved.startsWith(publicPrefix)) {
+    res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Acceso denegado.');
+    return;
+  }
+  if (!fs.existsSync(resolved) || !fs.statSync(resolved).isFile()) {
+    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Recurso no encontrado.');
+    return;
+  }
+  const ext = path.extname(resolved).toLowerCase();
+  const mimeType = STATIC_MIME_TYPES[ext] || 'application/octet-stream';
+  res.writeHead(200, {
+    'Content-Type': mimeType,
+    'Cache-Control': 'no-store',
+  });
+  fs.createReadStream(resolved).pipe(res);
+}
 
 function generateQrSvg(qrText) {
   if (!qrText) return '';
@@ -279,6 +313,14 @@ function createDashboardServer({ config, worker, getBotState, actions }) {
           'Cache-Control': 'no-store',
         });
         res.end(html);
+        return;
+      }
+
+      if (
+        method === 'GET' &&
+        (pathname.startsWith('/css/') || pathname.startsWith('/js/') || pathname.startsWith('/assets/'))
+      ) {
+        serveStaticAsset(res, pathname);
         return;
       }
 
