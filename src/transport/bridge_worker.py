@@ -1,0 +1,255 @@
+"""Worker Python persistente por stdio JSON-lines para el puente whatsapp-web.js."""
+
+from __future__ import annotations
+
+import json
+import logging
+import sys
+from pathlib import Path
+from typing import Any
+
+from src.core.config import Settings
+from src.infrastructure.db_backend import create_backend_client
+from src.business.processor import AnnulmentProcessor, format_alert_message
+from src.infrastructure.storage import AuditStorage
+
+logger = logging.getLogger("bridge_worker")
+
+
+def configure_worker_logging(logs_dir: Path) -> None:
+    """Configura logging únicamente hacia stderr y bot.log, nunca hacia stdout."""
+    logs_dir.mkdir(parents=True, exist_ok=True)
+    formatter = logging.Formatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s")
+
+    stderr_handler = logging.StreamHandler(sys.stderr)
+    stderr_handler.setFormatter(formatter)
+
+    file_handler = logging.FileHandler(logs_dir / "bot.log", encoding="utf-8")
+    file_handler.setFormatter(formatter)
+
+    root = logging.getLogger()
+    root.handlers.clear()
+    root.setLevel(logging.INFO)
+    root.addHandler(stderr_handler)
+    root.addHandler(file_handler)
+
+    for noisy in ("httpx", "httpcore", "urllib3"):
+        logging.getLogger(noisy).setLevel(logging.WARNING)
+
+
+def emit_json(payload: dict[str, Any]) -> None:
+    """Emite una línea JSON UTF-8 hacia stdout para el proceso Node.js."""
+    sys.stdout.write(json.dumps(payload, ensure_ascii=False) + "\n")
+    sys.stdout.flush()
+
+
+def handle_command(
+    cmd: dict[str, Any],
+    processor: AnnulmentProcessor,
+    logger_inst: logging.Logger | None = None,
+) -> dict[str, Any]:
+    """Ejecuta un comando JSON del puente Node.js y devuelve la respuesta serializable."""
+    log = logger_inst or logger
+    req_id = cmd.get("id")
+    action = str(cmd.get("cmd") or "").strip()
+
+    try:
+        if action == "is_processed":
+            wa_message_id = str(cmd.get("wa_message_id") or "").strip()
+            processed = bool(
+                wa_message_id and processor.storage.is_message_processed(wa_message_id)
+            )
+            return {
+                "type": "is_processed",
+                "id": req_id,
+                "processed": processed,
+            }
+
+        if action == "process_photo":
+            zona = str(cmd.get("zona") or "").strip()
+            grupo = str(cmd.get("grupo") or "").strip()
+            remitente = str(cmd.get("remitente") or "").strip()
+            texto_mensaje = str(cmd.get("texto_mensaje") or "")
+            foto_path_raw = str(cmd.get("foto_path") or "").strip()
+            if not foto_path_raw:
+                raise ValueError("El comando 'process_photo' requiere 'foto_path'.")
+
+            wa_message_id_raw = cmd.get("wa_message_id")
+            wa_message_id = str(wa_message_id_raw).strip() if wa_message_id_raw else None
+            persist = bool(cmd.get("persist", True))
+
+            outcomes, reply_text = processor.process_message(
+                zona=zona,
+                grupo=grupo,
+                remitente=remitente,
+                texto_mensaje=texto_mensaje,
+                foto_path=Path(foto_path_raw),
+                wa_message_id=wa_message_id,
+                persist=persist,
+            )
+
+            for outcome in outcomes:
+                log.info(
+                    "Resultado [%s] serie=%s numero=%s codigo=%s detalle=%s",
+                    outcome.estado,
+                    outcome.serie,
+                    outcome.numero,
+                    outcome.codigo_generado,
+                    outcome.detalle,
+                )
+
+            alert_text = format_alert_message(
+                outcomes,
+                grupo=grupo,
+                remitente=remitente,
+                texto_mensaje=texto_mensaje,
+            )
+
+            return {
+                "type": "result",
+                "id": req_id,
+                "reply_text": reply_text,
+                "alert_text": alert_text,
+                "outcomes": [outcome.model_dump() for outcome in outcomes],
+            }
+
+        if action == "get_stats":
+            return {
+                "type": "stats",
+                "id": req_id,
+                "stats": processor.storage.get_stats(),
+            }
+
+        if action == "list_records":
+            data = processor.storage.list_solicitudes(
+                estado=str(cmd.get("estado") or ""),
+                zona=str(cmd.get("zona") or ""),
+                search=str(cmd.get("search") or ""),
+                limit=int(cmd.get("limit") or 50),
+                offset=int(cmd.get("offset") or 0),
+            )
+            return {
+                "type": "records",
+                "id": req_id,
+                **data,
+            }
+
+        if action == "get_record":
+            raw_id = cmd.get("record_id")
+            if raw_id is None or str(raw_id).strip() == "":
+                raise ValueError("El comando 'get_record' requiere 'record_id'.")
+            record = processor.storage.get_solicitud(int(raw_id))
+            return {
+                "type": "record",
+                "id": req_id,
+                "record": record,
+            }
+
+        if action == "list_catalog":
+            zona_filter = str(cmd.get("zona") or "").strip()
+            search_filter = str(cmd.get("search") or "").strip().lower()
+            limit = max(1, min(int(cmd.get("limit") or 200), 1000))
+            items = list(getattr(getattr(processor, "puntos_venta", None), "items", []) or [])
+            matched = []
+            for pv in items:
+                if zona_filter and pv.zona != zona_filter:
+                    continue
+                if search_filter:
+                    haystack = f"{pv.codigo_pdv} {pv.nombre_pdv} {pv.subzona} {pv.direccion}".lower()
+                    if search_filter not in haystack:
+                        continue
+                matched.append(
+                    {
+                        "zona": pv.zona,
+                        "codigo_pdv": pv.codigo_pdv,
+                        "nombre_pdv": pv.nombre_pdv,
+                        "subzona": pv.subzona,
+                        "direccion": pv.direccion,
+                    }
+                )
+            return {
+                "type": "catalog",
+                "id": req_id,
+                "total": len(matched),
+                "items": matched[:limit],
+            }
+
+        return {
+            "type": "error",
+            "id": req_id,
+            "error": f"Comando desconocido: {action or '<vacío>'}",
+        }
+    except Exception as exc:
+        log.exception("Error ejecutando comando '%s' (id=%s): %s", action, req_id, exc)
+        return {
+            "type": "error",
+            "id": req_id,
+            "error": str(exc),
+        }
+
+
+def build_ready_config(settings: Settings) -> dict[str, Any]:
+    """Construye la configuración saneada enviada a Node.js (sin credenciales de BD ni API)."""
+    return {
+        "backend_mode": settings.backend_mode,
+        "bot_db_user_label": settings.bot_db_user_label,
+        "dry_run": settings.dry_run,
+        "gemini_model": settings.gemini_model,
+        "wa_groups": settings.wa_groups,
+        "wa_process_own_photos": settings.wa_process_own_photos,
+        "wa_reply_in_dry_run": settings.wa_reply_in_dry_run,
+        "wa_alert_phone": settings.wa_alert_phone,
+        "wa_process_last_on_start": settings.wa_process_last_on_start,
+        "min_confidence": settings.min_confidence,
+        "require_price_match": settings.require_price_match,
+        "price_tolerance_cop": settings.price_tolerance_cop,
+        "dashboard_host": settings.dashboard_host,
+        "dashboard_port": settings.dashboard_port,
+        "dashboard_password": settings.dashboard_password,
+        "fotos_dir": str(settings.fotos_dir),
+        "wwebjs_auth_dir": str(settings.data_dir / "wwebjs_auth"),
+    }
+
+
+def main() -> int:
+    if hasattr(sys.stdin, "reconfigure"):
+        sys.stdin.reconfigure(encoding="utf-8")
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", write_through=True)
+
+    settings = Settings.load()
+    settings.ensure_dirs()
+    configure_worker_logging(settings.logs_dir)
+
+    logger.info("Backend de consultas/registro: %s", "BD directa Oracle+MySQL" if settings.backend_mode == "db" else "Control de Anulados Web")
+    client = create_backend_client(settings)
+    client.login()
+
+    storage = AuditStorage(settings.db_path)
+    processor = AnnulmentProcessor(settings=settings, client=client, storage=storage)
+
+    emit_json({"type": "ready", "config": build_ready_config(settings)})
+    logger.info("bridge_worker listo esperando comandos por stdin.")
+
+    for raw_line in sys.stdin:
+        line = raw_line.strip()
+        if not line:
+            continue
+        try:
+            cmd = json.loads(line)
+            if not isinstance(cmd, dict):
+                raise ValueError("Cada línea debe ser un objeto JSON.")
+        except Exception as exc:
+            logger.error("Línea JSON inválida en stdin: %s", exc)
+            emit_json({"type": "error", "id": None, "error": f"JSON inválido: {exc}"})
+            continue
+
+        response = handle_command(cmd, processor, logger)
+        emit_json(response)
+
+    logger.info("bridge_worker finalizado por EOF en stdin.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

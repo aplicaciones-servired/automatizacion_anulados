@@ -1,0 +1,47 @@
+# === Variables de entorno, credenciales y certificados ===
+.env
+.env.*
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+*.secret
+secrets/
+deploy/cloudflared-config.yml
+
+# === Datos en ejecución, sesiones de WhatsApp, logs y BD locales ===
+data/
+logs/
+*.log
+.wwebjs_auth/
+.wwebjs_cache/
+*.db
+*.sqlite
+*.sqlite3
+*.db-journal
+*.db-wal
+*.db-shm
+
+# === Fotos de muestra y respaldos históricos ===
+ejemplos/
+referencias/
+*.zip
+*.tar.gz
+*.7z
+*.bak
+
+# === Dependencias, cachés y entorno local ===
+node_modules/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.DS_Store
+Thumbs.db

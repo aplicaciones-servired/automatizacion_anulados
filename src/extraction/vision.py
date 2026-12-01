@@ -1,0 +1,462 @@
+"""Extracción de datos (uno o varios formularios) desde la foto y el mensaje de WhatsApp."""
+
+from __future__ import annotations
+
+import base64
+import io
+import json
+import logging
+import re
+import time
+from pathlib import Path
+
+import requests
+from PIL import Image, ImageOps
+
+from src.core.models import ExtractedBatch, ExtractedTicket, VALID_MOTIVOS, VALID_NOTAS, VALID_SERIES, normalize_numero
+
+logger = logging.getLogger(__name__)
+
+FALLBACK_GEMINI_MODELS: tuple[str, ...] = (
+    "gemini-4-hydrogen",
+    "gemini-3.5-flash-lite",
+    "gemini-3.1-flash-lite",
+    "gemini-4-argon",
+)
+_TRANSIENT_STATUS_CODES = {429, 500, 502, 503, 504}
+
+_ITEM_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "serie": {
+            "type": "string",
+            "description": "Prefijo de serie del formulario: G1S, G1M, 100 o 200. Si no es legible, cadena vacia.",
+        },
+        "numero": {
+            "type": "string",
+            "description": "Numero de 10 digitos despues del prefijo de serie (completar con ceros a la izquierda si aplica).",
+        },
+        "motivo": {
+            "type": "string",
+            "description": "Exactamente uno de: EN BLANCO, BIEN IMPRESO, MAL IMPRESO, NO IMPRESO, PROMOCIONAL.",
+        },
+        "nota": {
+            "type": "string",
+            "description": (
+                "Exactamente una de estas causales: Error en el valor del formulario | Error en el numero de serie | "
+                "Error en la loteria | Formulario impreso en papel blanco | Impresion incompleta (termino de rollo) | "
+                "Serie ilegible | Informacion remontada | Informacion incompleta | No imprimio la serie | "
+                "Formulario no llego fisico | Formulario cortado o danado | Impreso en lapiz | Otros"
+            ),
+        },
+        "observaciones": {
+            "type": "string",
+            "description": (
+                "Unicamente la observacion o motivo corto en mayusculas (ej. 'NO IMPRIMIO', "
+                "'SE ACABO EL ROLLO', 'ERROR EN LOTERIA'), sin repetir nombre, cedula, loteria ni valor."
+            ),
+        },
+        "valor_foto": {
+            "type": "integer",
+            "description": (
+                "Precio exacto por formulario en pesos colombianos (ej. TOTAL $9,000 -> 9000, "
+                "valor: $ 2380 -> 2380, 'Valor: 5.000 c/u' -> 5000 para cada formulario). 0 si no es legible."
+            ),
+        },
+        "cedula_foto": {
+            "type": "string",
+            "description": "Digitos visibles de la cedula del vendedor/colocador (ej. 1243138673 o 1002987941). Vacio si no se ve.",
+        },
+        "loteria_foto": {
+            "type": "string",
+            "description": "Nombre o codigo de loteria visto en la foto o texto. Vacio si no se ve.",
+        },
+        "punto_venta_foto": {
+            "type": "string",
+            "description": (
+                "Nombre o numero del punto de venta visto en la foto o texto de WhatsApp "
+                "(ej. 'Portal Jamundi 2', 'Carbonero', 'Punto 88', 'Pto 27', 'Terranova 3'). Vacio si no aparece."
+            ),
+        },
+        "confianza": {
+            "type": "number",
+            "description": "Nivel de confianza entre 0.0 y 1.0 sobre serie, numero, precio y motivo.",
+        },
+    },
+    "required": [
+        "serie",
+        "numero",
+        "motivo",
+        "nota",
+        "observaciones",
+        "valor_foto",
+        "cedula_foto",
+        "loteria_foto",
+        "punto_venta_foto",
+        "confianza",
+    ],
+}
+
+_EXTRACTION_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "es_anulacion": {
+            "type": "boolean",
+            "description": (
+                "true si es una solicitud de anulacion de colilla/formulario de chance o Baloto; "
+                "false si es devolucion de loterias fisicas, fracciones, recibo de otro servicio, meme, sticker o foto sin relacion."
+            ),
+        },
+        "explicacion": {
+            "type": "string",
+            "description": "Explicacion corta de lo que se leyo en la foto y el mensaje.",
+        },
+        "formularios": {
+            "type": "array",
+            "description": "Lista de formularios encontrados en la foto (1 elemento si hay uno, 2 o mas si hay varios en la misma hoja/foto).",
+            "items": _ITEM_SCHEMA,
+        },
+    },
+    "required": ["es_anulacion", "explicacion", "formularios"],
+}
+
+_GEMINI_PROMPT = """Eres un asistente experto en analizar fotos de colillas/formularios de chance y loteria de Servired / Multired (Gane) y mensajes de WhatsApp para anularlos en Control de Anulados.
+
+Analiza cuidadosamente la imagen adjunta y el texto del mensaje enviado en el grupo.
+
+Reglas de lectura de la foto:
+0. Primero determina `es_anulacion`:
+   - Si la foto/mensaje corresponde a **devolucion de loterias fisicas** (billetes o fracciones), recibos de giros/recargas, memes, stickers, saludos o algo que NO es anular formularios de chance o Baloto (`G1S`/`G1M`/`100`/`200`), responde `es_anulacion = false` y `formularios = []`.
+1. Busca los codigos de formulario en la foto:
+   - En colillas impresas: despues de `ID:` (chance, ej. `ID: G1M0005454690`, `ID: G1S0004995795`) o despues de `SER:` (Baloto, ej. `SER: G1M0005519675`). NO confundas `ID.TRA:` ni `COD.SEG:` con el codigo del formulario.
+   - En notas manuscritas (`NO IMPRESO`): la asesora escribe `Id: G1S-0004957196`, `G1M-0005309967`, etc. En letra manuscrita `G` puede parecer `6` y `1` puede parecer trazado inclinado o `I`; los prefijos validos de `serie` son UNICAMENTE `G1S`, `G1M`, `100` o `200` seguidos de 10 digitos.
+   - **MULTIPLES FORMULARIOS EN UNA FOTO**: Si en la misma hoja/foto aparecen 2 o mas codigos (por ejemplo `Id: G1S-0004957196` y `Id: G1S-0004957197`, con `Valor: 5.000 c/u` o un valor por cada uno), devuelve **un objeto en `formularios` por cada codigo**, asignando a cada uno su `serie`, `numero`, `valor_foto` individual (ej. `5000` si dice `5.000 c/u`), `cedula_foto`, `motivo`, `nota` y `observaciones`.
+2. Lee con total precision el **precio/valor** (`TOTAL $9,000` -> `9000`, `Total$1,680` -> `1680`, `valor: $ 2380` -> `2380`, `Valor: 5.000 c/u` -> `5000`) y la cedula (`1.059.238.467`, `1002987941`, `CC 1243138673`, etc.), ya que el sistema validara que serie y precio coincidan exactamente antes de anular.
+3. Clasifica `motivo` y `nota` combinando la foto y el texto del mensaje:
+   - Si dice `No imprimio` (escrito a mano en papel en blanco con los datos escritos o por mensaje):
+     motivo = `NO IMPRESO`, nota = `No imprimio la serie` (NO uses `EN BLANCO` cuando dice `No imprimio`).
+   - Si mencionan que se acabo el rollo, `termino rollo`, papel cortado/incompleto al imprimir, o impresion cortada:
+     motivo = `MAL IMPRESO`, nota = `Impresion incompleta (termino de rollo)`.
+   - Si la impresion esta corrida/montada/superpuesta encima de otro texto:
+     motivo = `MAL IMPRESO`, nota = `Informacion remontada`.
+   - Si falta informacion o salio borrosa/incompleta sin ser fin de rollo:
+     motivo = `MAL IMPRESO`, nota = `Informacion incompleta` (o `Serie ilegible` si la serie no se lee).
+   - Si el papel esta en blanco sin ser caso `No imprimio` (por ejemplo imprimio en papel blanco / fallo de cinta):
+     motivo = `EN BLANCO`, nota = `Formulario impreso en papel blanco`.
+   - Si mencionan promocional (solo para Domingueros o Quincenazos):
+     motivo = `PROMOCIONAL`, nota = causal correspondiente.
+   - Si el tiquete esta bien impreso pero dicen que se equivocaron de loteria, de valor o de numero:
+     motivo = `BIEN IMPRESO`, y nota = `Error en la loteria` o `Error en el valor del formulario` o `Error en el numero de serie` segun corresponda.
+4. Si un dato es dudoso o ilegible, o si el texto de WhatsApp indica una serie o un precio distinto al visible en la foto, NO lo inventes: pon `confianza` menor a 0.50 y explicalo en `explicacion`.
+5. Si en la foto (manuscrito) o en el texto de WhatsApp aparece el nombre o numero del punto de venta (ej. 'Portal Jamundi 2', 'Carbonero', 'Punto 88', 'Pto 27', 'Terranova 3'), escribelo tal cual en `punto_venta_foto` (sin incluir el nombre del vendedor ni la cedula). Si no aparece, deja cadena vacia.
+
+Responde unicamente con el JSON solicitado."""
+
+_SERIE_ALIASES = {
+    "61M": "G1M",
+    "GIM": "G1M",
+    "6IM": "G1M",
+    "61S": "G1S",
+    "GIS": "G1S",
+    "6IS": "G1S",
+}
+
+
+def prepare_image_jpeg_bytes(image_path: Path, max_side: int = 1600) -> bytes:
+    """Corrige orientación EXIF y optimiza tamaño de la imagen para visión/OCR."""
+    with Image.open(image_path) as img:
+        img = ImageOps.exif_transpose(img).convert("RGB")
+        w, h = img.size
+        if max(w, h) > max_side:
+            scale = max_side / float(max(w, h))
+            img = img.resize((int(w * scale), int(h * scale)), Image.Resampling.LANCZOS)
+        buf = io.BytesIO()
+        img.save(buf, format="JPEG", quality=92)
+        return buf.getvalue()
+
+
+def _extract_interaction_text(data: dict) -> str:
+    """Extrae el texto JSON de respuesta del endpoint `v1beta/interactions`."""
+    if isinstance(data.get("output_text"), str) and data["output_text"].strip():
+        return data["output_text"].strip()
+
+    for container_key in ("outputs", "steps"):
+        items = data.get(container_key)
+        if not isinstance(items, list):
+            continue
+        texts: list[str] = []
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            if item.get("type") == "text" and isinstance(item.get("text"), str):
+                texts.append(item["text"])
+            content = item.get("content")
+            if isinstance(content, list):
+                for part in content:
+                    if isinstance(part, dict) and part.get("type") == "text" and isinstance(part.get("text"), str):
+                        texts.append(part["text"])
+        if texts:
+            return "".join(texts).strip()
+
+    raise RuntimeError(f"Respuesta inesperada de Gemini Interactions API: {json.dumps(data)[:500]}")
+
+
+def _normalize_item(raw: dict, *, es_anulacion: bool, explicacion: str, motor: str) -> ExtractedTicket:
+    serie_raw = (raw.get("serie") or "").strip().upper().replace("-", "")
+    serie = _SERIE_ALIASES.get(serie_raw, serie_raw)
+    if serie not in VALID_SERIES:
+        serie = None
+
+    numero = normalize_numero(str(raw.get("numero") or "")) or None
+
+    motivo_raw = (raw.get("motivo") or "").strip().upper()
+    motivo = motivo_raw if motivo_raw in VALID_MOTIVOS else None
+
+    nota_raw = (raw.get("nota") or "").strip()
+    nota = next((n for n in VALID_NOTAS if n.lower() == nota_raw.lower()), None)
+
+    valor_raw = raw.get("valor_foto")
+    valor_foto = int(valor_raw) if isinstance(valor_raw, (int, float)) and valor_raw > 0 else None
+
+    cedula = "".join(ch for ch in str(raw.get("cedula_foto") or "") if ch.isdigit()) or None
+    loteria = str(raw.get("loteria_foto") or "").strip() or None
+    punto_venta = str(raw.get("punto_venta_foto") or "").strip() or None
+    obs = str(raw.get("observaciones") or "").strip()
+    conf = float(raw.get("confianza") or 0.0)
+    conf = max(0.0, min(1.0, conf))
+
+    return ExtractedTicket(
+        es_anulacion=es_anulacion,
+        serie=serie,
+        numero=numero,
+        motivo=motivo,
+        nota=nota,
+        observaciones=obs,
+        valor_foto=valor_foto,
+        cedula_foto=cedula,
+        loteria_foto=loteria,
+        punto_venta_foto=punto_venta,
+        confianza=conf,
+        explicacion=str(raw.get("explicacion") or explicacion or "").strip(),
+        motor=motor,
+    )
+
+
+def _normalize_batch(raw: dict, motor: str) -> ExtractedBatch:
+    es_anulacion = bool(raw.get("es_anulacion", True))
+    explicacion = str(raw.get("explicacion") or "").strip()
+    raw_items = raw.get("formularios")
+
+    # Compatibilidad si algún modelo devolviera formato plano
+    if not isinstance(raw_items, list):
+        if "serie" in raw or "numero" in raw:
+            raw_items = [raw]
+        else:
+            raw_items = []
+
+    items = [
+        _normalize_item(item, es_anulacion=es_anulacion, explicacion=explicacion, motor=motor)
+        for item in raw_items
+        if isinstance(item, dict)
+    ]
+    return ExtractedBatch(
+        es_anulacion=es_anulacion,
+        explicacion=explicacion,
+        formularios=items,
+        motor=motor,
+    )
+
+
+def _candidate_models(primary: str) -> list[str]:
+    ordered: list[str] = []
+    for m in (primary, *FALLBACK_GEMINI_MODELS):
+        cleaned = (m or "").strip()
+        if cleaned and cleaned not in ordered:
+            ordered.append(cleaned)
+    return ordered
+
+
+def extract_batch_with_gemini(
+    image_path: Path,
+    message_text: str,
+    api_key: str,
+    model: str = "gemini-4-hydrogen",
+) -> ExtractedBatch:
+    """Usa Gemini API (capa gratuita) vía REST Interactions API con reintentos y modelos de respaldo."""
+    jpeg_bytes = prepare_image_jpeg_bytes(image_path)
+    b64_img = base64.b64encode(jpeg_bytes).decode("ascii")
+
+    prompt = f"{_GEMINI_PROMPT}\n\nTexto del mensaje en WhatsApp:\n{message_text.strip() or '(sin texto adicional)'}"
+    headers = {
+        "x-goog-api-key": api_key,
+        "Content-Type": "application/json",
+        "Api-Revision": "2026-05-20",
+    }
+
+    last_error = "No se pudo contactar Gemini API."
+    for candidate_model in _candidate_models(model):
+        payload = {
+            "model": candidate_model,
+            "store": False,
+            "input": [
+                {"type": "text", "text": prompt},
+                {"type": "image", "data": b64_img, "mime_type": "image/jpeg"},
+            ],
+            "response_format": {
+                "type": "text",
+                "mime_type": "application/json",
+                "schema": _EXTRACTION_SCHEMA,
+            },
+        }
+        for attempt in range(2):
+            resp = requests.post(
+                "https://generativelanguage.googleapis.com/v1beta/interactions",
+                headers=headers,
+                json=payload,
+                timeout=45,
+            )
+            if resp.status_code == 200:
+                raw_text = _extract_interaction_text(resp.json())
+                parsed = json.loads(raw_text)
+                return _normalize_batch(parsed, motor=f"gemini:{candidate_model}")
+
+            if resp.status_code in (401, 403):
+                raise RuntimeError(f"API key de Gemini inválida o sin permiso ({resp.status_code}): {resp.text[:300]}")
+
+            last_error = f"Error Gemini API ({resp.status_code}) en {candidate_model}: {resp.text[:300]}"
+            if resp.status_code in _TRANSIENT_STATUS_CODES and attempt == 0:
+                logger.warning("Respuesta transitoria %s en %s; reintentando...", resp.status_code, candidate_model)
+                time.sleep(1.5)
+                continue
+            logger.warning("Fallo en modelo %s (%s); probando siguiente modelo de respaldo.", candidate_model, resp.status_code)
+            break
+
+    raise RuntimeError(last_error)
+
+
+def extract_with_gemini(
+    image_path: Path,
+    message_text: str,
+    api_key: str,
+    model: str = "gemini-4-hydrogen",
+) -> ExtractedTicket:
+    """Compatibilidad: retorna el primer formulario extraído por Gemini."""
+    batch = extract_batch_with_gemini(image_path, message_text, api_key=api_key, model=model)
+    if not batch.es_anulacion:
+        return ExtractedTicket(es_anulacion=False, explicacion=batch.explicacion, motor=batch.motor)
+    if batch.formularios:
+        return batch.formularios[0]
+    return ExtractedTicket(es_anulacion=True, explicacion=batch.explicacion, motor=batch.motor)
+
+
+def infer_motivo_nota_from_text(combined_text: str) -> tuple[str | None, str | None]:
+    """Heurística para inferir `motivo` y `nota` a partir del texto del mensaje/OCR."""
+    low = combined_text.lower()
+    if any(k in low for k in ("rollo", "termino el rollo", "acabó el rollo", "acabo el rollo", "incompleta")):
+        return ("MAL IMPRESO", "Impresion incompleta (termino de rollo)")
+    if any(k in low for k in ("remont", "encima")):
+        return ("MAL IMPRESO", "Informacion remontada")
+    if any(k in low for k in ("cortad", "dañad", "danad", "roto")):
+        return ("MAL IMPRESO", "Formulario cortado o danado")
+    if any(k in low for k in ("no imprim", "sin imprimir")):
+        return ("NO IMPRESO", "No imprimio la serie")
+    if any(k in low for k in ("blanco", "papel blanco")):
+        return ("EN BLANCO", "Formulario impreso en papel blanco")
+    if any(k in low for k in ("loteria", "lotería", "equivoc")):
+        return ("BIEN IMPRESO", "Error en la loteria")
+    if "valor" in low:
+        return ("BIEN IMPRESO", "Error en el valor del formulario")
+    if "mal impreso" in low:
+        return ("MAL IMPRESO", "Informacion incompleta")
+    if "bien impreso" in low:
+        return ("BIEN IMPRESO", "Otros")
+    return (None, None)
+
+
+def extract_with_local_ocr(image_path: Path, message_text: str) -> ExtractedTicket:
+    """Respaldo local con `rapidocr_onnxruntime` (si está instalado) + expresiones regulares."""
+    try:
+        from rapidocr_onnxruntime import RapidOCR  # type: ignore
+    except ImportError as exc:
+        raise RuntimeError(
+            "No hay GEMINI_API_KEY configurada en .env y no está instalado 'rapidocr-onnxruntime'. "
+            "Configure una GEMINI_API_KEY gratuita o ejecute: pip install rapidocr-onnxruntime"
+        ) from exc
+
+    ocr = RapidOCR()
+    jpeg_bytes = prepare_image_jpeg_bytes(image_path)
+    result, _ = ocr(jpeg_bytes)
+    lines = [item[1] for item in (result or []) if len(item) >= 2]
+    ocr_text = "\n".join(lines)
+    combined = f"{message_text}\n{ocr_text}"
+
+    serie = None
+    numero = None
+    match = re.search(r"(G1S|G1M|100|200)\s*-?\s*([0-9]{5,10})", combined.upper())
+    if match:
+        serie = match.group(1)
+        numero = normalize_numero(match.group(2))
+
+    motivo, nota = infer_motivo_nota_from_text(combined)
+    valor_match = re.search(r"\$\s*([0-9.,]{3,9})", combined)
+    valor_digits = "".join(ch for ch in valor_match.group(1) if ch.isdigit()) if valor_match else ""
+    valor_foto = int(valor_digits) if valor_digits else None
+    pv_match = re.search(r"\b(?:PUNTO|PTO|PDV)\s*#?\s*\d{1,3}\b", combined.upper())
+    punto_venta_foto = pv_match.group(0) if pv_match else None
+    conf = 0.8 if (serie and numero and motivo and nota) else 0.4
+
+    return ExtractedTicket(
+        es_anulacion=True,
+        serie=serie,
+        numero=numero,
+        motivo=motivo,
+        nota=nota,
+        observaciones=(message_text or "").strip().upper()[:180],
+        valor_foto=valor_foto,
+        punto_venta_foto=punto_venta_foto,
+        confianza=conf,
+        explicacion=f"OCR local detectó: {' | '.join(lines[:4])}",
+        motor="rapidocr",
+    )
+
+
+def extract_tickets_batch(
+    image_path: Path,
+    message_text: str,
+    gemini_api_key: str = "",
+    gemini_model: str = "gemini-4-hydrogen",
+) -> ExtractedBatch:
+    """Extrae 1 o varios formularios usando Gemini (principal) o OCR local (respaldo)."""
+    if gemini_api_key:
+        try:
+            return extract_batch_with_gemini(image_path, message_text, api_key=gemini_api_key, model=gemini_model)
+        except Exception as exc:
+            logger.warning("Fallo lectura con Gemini (%s); intentando OCR local.", exc)
+            try:
+                single = extract_with_local_ocr(image_path, message_text)
+                return ExtractedBatch(es_anulacion=True, explicacion=single.explicacion, formularios=[single], motor=single.motor)
+            except Exception:
+                raise exc
+
+    single = extract_with_local_ocr(image_path, message_text)
+    return ExtractedBatch(es_anulacion=True, explicacion=single.explicacion, formularios=[single], motor=single.motor)
+
+
+def extract_ticket_info(
+    image_path: Path,
+    message_text: str,
+    gemini_api_key: str = "",
+    gemini_model: str = "gemini-4-hydrogen",
+) -> ExtractedTicket:
+    """Compatibilidad: retorna un único `ExtractedTicket`."""
+    batch = extract_tickets_batch(
+        image_path,
+        message_text,
+        gemini_api_key=gemini_api_key,
+        gemini_model=gemini_model,
+    )
+    if not batch.es_anulacion:
+        return ExtractedTicket(es_anulacion=False, explicacion=batch.explicacion, motor=batch.motor)
+    if batch.formularios:
+        return batch.formularios[0]
+    return ExtractedTicket(es_anulacion=True, explicacion=batch.explicacion, motor=batch.motor)

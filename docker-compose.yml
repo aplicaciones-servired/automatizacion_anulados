@@ -1,0 +1,31 @@
+services:
+  bot-anulados:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: bot-anulados
+    restart: unless-stopped
+    shm_size: "1gb"
+    env_file:
+      - "${BOT_ENV_FILE:-.env}"
+    environment:
+      TZ: America/Bogota
+      CHROME_PATH: /usr/bin/chromium
+      WWEBJS_HEADLESS: "true"
+      PYTHON_BIN: /opt/venv/bin/python
+      ORACLE_CLIENT_DIR: /opt/oracle/instantclient
+      LD_LIBRARY_PATH: /opt/oracle/instantclient
+      DASHBOARD_HOST: 0.0.0.0
+      DASHBOARD_PORT: ${DASHBOARD_PORT:-8080}
+    ports:
+      - "${DASHBOARD_BIND:-0.0.0.0}:${DASHBOARD_PORT:-8080}:8080"
+    volumes:
+      - "${BOT_DATA_DIR:-./data}:/app/data"
+      - "${BOT_LOGS_DIR:-./logs}:/app/logs"
+      - "${BOT_CATALOGOS_DIR:-./catalogos}:/app/catalogos"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 25s

@@ -1,0 +1,570 @@
+'use strict';
+
+const crypto = require('crypto');
+const fs = require('fs');
+const http = require('http');
+const os = require('os');
+const path = require('path');
+
+const QRCode = require('qrcode-terminal/vendor/QRCode');
+const QRErrorCorrectLevel = require('qrcode-terminal/vendor/QRCode/QRErrorCorrectLevel');
+
+const PUBLIC_INDEX_PATH = path.join(__dirname, 'public', 'index.html');
+const COOKIE_NAME = 'bot_anulados_session';
+const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const MAX_LOGS = 300;
+
+function generateQrSvg(qrText) {
+  if (!qrText) return '';
+  const qr = new QRCode(-1, QRErrorCorrectLevel.L);
+  qr.addData(String(qrText));
+  qr.make();
+  const count = qr.getModuleCount();
+  const margin = 3;
+  const size = count + margin * 2;
+  const pathParts = [];
+  for (let r = 0; r < count; r += 1) {
+    for (let c = 0; c < count; c += 1) {
+      if (qr.isDark(r, c)) {
+        pathParts.push(`M${c + margin},${r + margin}h1v1h-1z`);
+      }
+    }
+  }
+  return (
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}" ` +
+    `shape-rendering="crispEdges" role="img" aria-label="Código QR de WhatsApp">` +
+    `<rect width="${size}" height="${size}" fill="#ffffff"/>` +
+    `<path d="${pathParts.join('')}" fill="#0f172a"/>` +
+    `</svg>`
+  );
+}
+
+function getAccessUrls(host, port) {
+  const urls = [];
+  const seen = new Set();
+  const addUrl = (url) => {
+    if (!seen.has(url)) {
+      seen.add(url);
+      urls.push(url);
+    }
+  };
+
+  addUrl(`http://localhost:${port}`);
+  if (host && !['0.0.0.0', '::', '127.0.0.1', 'localhost'].includes(host)) {
+    addUrl(`http://${host}:${port}`);
+  }
+
+  const ifaces = os.networkInterfaces();
+  for (const list of Object.values(ifaces)) {
+    for (const iface of list || []) {
+      if (iface && iface.family === 'IPv4' && !iface.internal) {
+        addUrl(`http://${iface.address}:${port}`);
+      }
+    }
+  }
+  return urls;
+}
+
+function parseCookies(req) {
+  const raw = req.headers.cookie || '';
+  const result = {};
+  for (const part of raw.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx <= 0) continue;
+    const key = part.slice(0, idx).trim();
+    const val = part.slice(idx + 1).trim();
+    result[key] = decodeURIComponent(val);
+  }
+  return result;
+}
+
+function sha256Digest(text) {
+  return crypto.createHash('sha256').update(String(text || ''), 'utf8').digest();
+}
+
+function readJsonBody(req, maxBytes = 64 * 1024) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let total = 0;
+    req.on('data', (chunk) => {
+      total += chunk.length;
+      if (total > maxBytes) {
+        reject(new Error('Body demasiado grande'));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      if (chunks.length === 0) {
+        resolve({});
+        return;
+      }
+      try {
+        resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+      } catch {
+        reject(new Error('JSON inválido'));
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+function csvEscape(value) {
+  const str = String(value === null || value === undefined ? '' : value);
+  if (/[",\r\n]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+function sanitizeConfig(config) {
+  return {
+    backend_mode: config.backend_mode,
+    bot_db_user_label: config.bot_db_user_label,
+    dry_run: Boolean(config.dry_run),
+    gemini_model: config.gemini_model,
+    wa_groups: config.wa_groups || {},
+    wa_process_own_photos: Boolean(config.wa_process_own_photos),
+    wa_reply_in_dry_run: Boolean(config.wa_reply_in_dry_run),
+    wa_alert_phone: config.wa_alert_phone || '',
+    wa_process_last_on_start: Number(config.wa_process_last_on_start || 0),
+    min_confidence: Number(config.min_confidence || 0.75),
+    require_price_match: Boolean(config.require_price_match),
+    price_tolerance_cop: Number(config.price_tolerance_cop || 0),
+    dashboard_host: config.dashboard_host || '0.0.0.0',
+    dashboard_port: Number(config.dashboard_port || 8080),
+    auth_enabled: Boolean(config.dashboard_password),
+  };
+}
+
+function createDashboardServer({ config, worker, getBotState, actions }) {
+  const logs = [];
+  let nextLogId = 1;
+  const sseClients = new Set();
+  const sessionSecret = crypto.randomBytes(32);
+  const authEnabled = Boolean(config.dashboard_password && String(config.dashboard_password).length > 0);
+  const startedAtMs = Date.now();
+
+  let cachedQrRaw = '';
+  let cachedQrSvg = '';
+
+  function getQrSvg(qrRaw) {
+    if (!qrRaw) {
+      cachedQrRaw = '';
+      cachedQrSvg = '';
+      return '';
+    }
+    if (qrRaw !== cachedQrRaw) {
+      cachedQrRaw = qrRaw;
+      try {
+        cachedQrSvg = generateQrSvg(qrRaw);
+      } catch {
+        cachedQrSvg = '';
+      }
+    }
+    return cachedQrSvg;
+  }
+
+  function signSession(expMs) {
+    const payload = String(expMs);
+    const sig = crypto.createHmac('sha256', sessionSecret).update(payload).digest('hex');
+    return `${payload}.${sig}`;
+  }
+
+  function verifySession(token) {
+    if (!token || typeof token !== 'string') return false;
+    const parts = token.split('.');
+    if (parts.length !== 2) return false;
+    const [expStr, sigHex] = parts;
+    const expMs = Number(expStr);
+    if (!Number.isFinite(expMs) || expMs < Date.now()) return false;
+    const expected = crypto.createHmac('sha256', sessionSecret).update(expStr).digest('hex');
+    const a = Buffer.from(sigHex, 'utf8');
+    const b = Buffer.from(expected, 'utf8');
+    if (a.length !== b.length) return false;
+    return crypto.timingSafeEqual(a, b);
+  }
+
+  function isAuthenticated(req) {
+    if (!authEnabled) return true;
+    const cookies = parseCookies(req);
+    return verifySession(cookies[COOKIE_NAME]);
+  }
+
+  function sendJson(res, statusCode, data, extraHeaders = {}) {
+    const body = JSON.stringify(data);
+    res.writeHead(statusCode, {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+      ...extraHeaders,
+    });
+    res.end(body);
+  }
+
+  function buildStatusPayload() {
+    const state = getBotState ? getBotState() : {};
+    return {
+      status: state.status || 'starting',
+      qr_svg: getQrSvg(state.qr_raw || ''),
+      qr_updated_at: state.qr_updated_at || null,
+      paused: Boolean(state.paused),
+      queue_length: Number(state.queue_length || 0),
+      current_item: state.current_item || null,
+      monitored_groups: Array.isArray(state.monitored_groups) ? state.monitored_groups : [],
+      last_error: state.last_error || '',
+      started_at: new Date(startedAtMs).toISOString(),
+      uptime_sec: Math.floor((Date.now() - startedAtMs) / 1000),
+      config: sanitizeConfig(config),
+    };
+  }
+
+  function broadcast(eventName, data) {
+    if (sseClients.size === 0) return;
+    const payload = `event: ${eventName}\ndata: ${JSON.stringify(data)}\n\n`;
+    for (const clientRes of sseClients) {
+      try {
+        clientRes.write(payload);
+      } catch {
+        sseClients.delete(clientRes);
+      }
+    }
+  }
+
+  function pushLog(level, source, message) {
+    const entry = {
+      id: nextLogId,
+      ts: new Date().toISOString(),
+      level: String(level || 'INFO').toUpperCase(),
+      source: String(source || 'wa_bridge'),
+      message: String(message || ''),
+    };
+    nextLogId += 1;
+    logs.push(entry);
+    if (logs.length > MAX_LOGS) {
+      logs.shift();
+    }
+    broadcast('log', entry);
+    return entry;
+  }
+
+  const heartbeatTimer = setInterval(() => {
+    for (const clientRes of sseClients) {
+      try {
+        clientRes.write(': ping\n\n');
+      } catch {
+        sseClients.delete(clientRes);
+      }
+    }
+  }, 20000);
+  if (typeof heartbeatTimer.unref === 'function') {
+    heartbeatTimer.unref();
+  }
+
+  const server = http.createServer(async (req, res) => {
+    const urlObj = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+    const pathname = urlObj.pathname;
+    const method = req.method || 'GET';
+
+    try {
+      if (method === 'GET' && pathname === '/') {
+        if (!fs.existsSync(PUBLIC_INDEX_PATH)) {
+          res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+          res.end('Interfaz web no encontrada.');
+          return;
+        }
+        const html = fs.readFileSync(PUBLIC_INDEX_PATH, 'utf8');
+        res.writeHead(200, {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Cache-Control': 'no-store',
+        });
+        res.end(html);
+        return;
+      }
+
+      if (method === 'GET' && pathname === '/api/health') {
+        const state = getBotState ? getBotState() : {};
+        sendJson(res, 200, {
+          ok: true,
+          status: state.status || 'starting',
+          uptime_sec: Math.floor((Date.now() - startedAtMs) / 1000),
+        });
+        return;
+      }
+
+      if (method === 'GET' && pathname === '/api/auth/me') {
+        sendJson(res, 200, {
+          auth_required: authEnabled,
+          authenticated: isAuthenticated(req),
+        });
+        return;
+      }
+
+      if (method === 'POST' && pathname === '/api/login') {
+        if (!authEnabled) {
+          sendJson(res, 200, { ok: true, auth_required: false });
+          return;
+        }
+        const body = await readJsonBody(req);
+        const givenHash = sha256Digest(body.password || '');
+        const expectedHash = sha256Digest(config.dashboard_password);
+        if (!crypto.timingSafeEqual(givenHash, expectedHash)) {
+          sendJson(res, 401, { ok: false, error: 'Contraseña incorrecta.' });
+          return;
+        }
+        const token = signSession(Date.now() + SESSION_TTL_MS);
+        const isHttps =
+          String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase() === 'https' ||
+          Boolean(req.socket && req.socket.encrypted);
+        const secureFlag = isHttps ? '; Secure' : '';
+        const cookie = `${COOKIE_NAME}=${encodeURIComponent(token)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}${secureFlag}`;
+        sendJson(res, 200, { ok: true }, { 'Set-Cookie': cookie });
+        return;
+      }
+
+      if (method === 'POST' && pathname === '/api/logout') {
+        const isHttps =
+          String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase() === 'https' ||
+          Boolean(req.socket && req.socket.encrypted);
+        const secureFlag = isHttps ? '; Secure' : '';
+        const cookie = `${COOKIE_NAME}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0${secureFlag}`;
+        sendJson(res, 200, { ok: true }, { 'Set-Cookie': cookie });
+        return;
+      }
+
+      if (pathname.startsWith('/api/') && !isAuthenticated(req)) {
+        sendJson(res, 401, { error: 'No autorizado. Inicia sesión primero.' });
+        return;
+      }
+
+      if (method === 'GET' && pathname === '/api/status') {
+        sendJson(res, 200, buildStatusPayload());
+        return;
+      }
+
+      if (method === 'GET' && pathname === '/api/events') {
+        res.writeHead(200, {
+          'Content-Type': 'text/event-stream; charset=utf-8',
+          'Cache-Control': 'no-cache, no-transform',
+          Connection: 'keep-alive',
+          'X-Accel-Buffering': 'no',
+        });
+        sseClients.add(res);
+        res.write(`event: status\ndata: ${JSON.stringify(buildStatusPayload())}\n\n`);
+        req.on('close', () => {
+          sseClients.delete(res);
+        });
+        return;
+      }
+
+      if (method === 'GET' && pathname === '/api/logs') {
+        sendJson(res, 200, { items: logs.slice(-MAX_LOGS) });
+        return;
+      }
+
+      if (method === 'GET' && pathname === '/api/stats') {
+        const resp = await worker.sendCommand({ cmd: 'get_stats' });
+        sendJson(res, 200, resp.stats || {});
+        return;
+      }
+
+      if (method === 'GET' && pathname === '/api/records') {
+        const resp = await worker.sendCommand({
+          cmd: 'list_records',
+          estado: urlObj.searchParams.get('estado') || '',
+          zona: urlObj.searchParams.get('zona') || '',
+          search: urlObj.searchParams.get('search') || '',
+          limit: Number(urlObj.searchParams.get('limit') || 50),
+          offset: Number(urlObj.searchParams.get('offset') || 0),
+        });
+        sendJson(res, 200, { total: resp.total || 0, items: resp.items || [] });
+        return;
+      }
+
+      if (method === 'GET' && pathname === '/api/records/export.csv') {
+        const resp = await worker.sendCommand({
+          cmd: 'list_records',
+          estado: urlObj.searchParams.get('estado') || '',
+          zona: urlObj.searchParams.get('zona') || '',
+          search: urlObj.searchParams.get('search') || '',
+          limit: 2000,
+          offset: 0,
+        });
+        const cols = [
+          'id',
+          'created_at',
+          'grupo',
+          'zona',
+          'remitente',
+          'serie',
+          'numero',
+          'motivo',
+          'nota',
+          'observaciones',
+          'valor',
+          'estado',
+          'codigo_generado',
+          'detalle',
+          'foto_name',
+        ];
+        const lines = [cols.join(',')];
+        for (const item of resp.items || []) {
+          lines.push(cols.map((col) => csvEscape(item[col])).join(','));
+        }
+        const csvContent = `\uFEFF${lines.join('\r\n')}\r\n`;
+        res.writeHead(200, {
+          'Content-Type': 'text/csv; charset=utf-8',
+          'Content-Disposition': 'attachment; filename="anulados_registros.csv"',
+          'Cache-Control': 'no-store',
+        });
+        res.end(csvContent);
+        return;
+      }
+
+      if (method === 'GET' && pathname.startsWith('/api/records/')) {
+        const idStr = pathname.slice('/api/records/'.length);
+        if (!/^\d+$/.test(idStr)) {
+          sendJson(res, 400, { error: 'ID de registro inválido.' });
+          return;
+        }
+        const resp = await worker.sendCommand({
+          cmd: 'get_record',
+          record_id: Number(idStr),
+        });
+        if (!resp.record) {
+          sendJson(res, 404, { error: 'Registro no encontrado.' });
+          return;
+        }
+        sendJson(res, 200, resp.record);
+        return;
+      }
+
+      if (method === 'GET' && pathname.startsWith('/api/photo/')) {
+        const rawName = pathname.slice('/api/photo/'.length);
+        let decodedName;
+        try {
+          decodedName = decodeURIComponent(rawName);
+        } catch {
+          sendJson(res, 400, { error: 'Nombre de foto inválido.' });
+          return;
+        }
+        if (
+          !decodedName ||
+          path.basename(decodedName) !== decodedName ||
+          decodedName.includes('..') ||
+          decodedName.includes('/') ||
+          decodedName.includes('\\')
+        ) {
+          sendJson(res, 400, { error: 'Ruta de archivo no permitida.' });
+          return;
+        }
+
+        const fotosDir = path.resolve(config.fotos_dir);
+        const fullPath = path.resolve(fotosDir, decodedName);
+        if (!fullPath.startsWith(fotosDir + path.sep)) {
+          sendJson(res, 400, { error: 'Ruta de archivo no permitida.' });
+          return;
+        }
+        if (!fs.existsSync(fullPath) || !fs.statSync(fullPath).isFile()) {
+          sendJson(res, 404, { error: 'Foto no encontrada.' });
+          return;
+        }
+        const ext = path.extname(decodedName).toLowerCase();
+        const mime =
+          ext === '.png'
+            ? 'image/png'
+            : ext === '.webp'
+              ? 'image/webp'
+              : 'image/jpeg';
+        res.writeHead(200, {
+          'Content-Type': mime,
+          'Cache-Control': 'private, max-age=3600',
+        });
+        fs.createReadStream(fullPath).pipe(res);
+        return;
+      }
+
+      if (method === 'GET' && pathname === '/api/catalog') {
+        const resp = await worker.sendCommand({
+          cmd: 'list_catalog',
+          zona: urlObj.searchParams.get('zona') || '',
+          search: urlObj.searchParams.get('search') || '',
+          limit: Number(urlObj.searchParams.get('limit') || 300),
+        });
+        sendJson(res, 200, { total: resp.total || 0, items: resp.items || [] });
+        return;
+      }
+
+      if (method === 'POST' && pathname.startsWith('/api/control/')) {
+        const actionName = pathname.slice('/api/control/'.length);
+        const fn = actions && actions[actionName];
+        if (typeof fn !== 'function') {
+          sendJson(res, 404, { error: `Acción desconocida: ${actionName}` });
+          return;
+        }
+        const result = await fn();
+        broadcast('status', buildStatusPayload());
+        sendJson(res, 200, { ok: true, result: result || null, status: buildStatusPayload() });
+        return;
+      }
+
+      sendJson(res, 404, { error: 'Ruta no encontrada.' });
+    } catch (err) {
+      pushLog('ERROR', 'dashboard', `Error en ${method} ${pathname}: ${err.message}`);
+      if (!res.headersSent) {
+        sendJson(res, 500, { error: err.message || 'Error interno del servidor.' });
+      }
+    }
+  });
+
+  function start(host, port) {
+    return new Promise((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(Number(port), host || '0.0.0.0', () => {
+        server.removeListener('error', reject);
+        const addr = server.address();
+        const boundPort = typeof addr === 'object' && addr ? addr.port : Number(port);
+        resolve({
+          port: boundPort,
+          urls: getAccessUrls(host || '0.0.0.0', boundPort),
+        });
+      });
+    });
+  }
+
+  function close() {
+    clearInterval(heartbeatTimer);
+    for (const clientRes of sseClients) {
+      try {
+        clientRes.end();
+      } catch {
+        // ignore
+      }
+    }
+    sseClients.clear();
+    return new Promise((resolve) => {
+      server.close(() => resolve());
+    });
+  }
+
+  return {
+    server,
+    start,
+    close,
+    pushLog,
+    broadcast,
+    notifyStatus() {
+      broadcast('status', buildStatusPayload());
+    },
+    notifyRecordProcessed(payload) {
+      broadcast('record_processed', payload || {});
+    },
+    buildStatusPayload,
+  };
+}
+
+module.exports = {
+  createDashboardServer,
+  generateQrSvg,
+  getAccessUrls,
+};

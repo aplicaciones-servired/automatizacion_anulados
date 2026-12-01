@@ -1,0 +1,266 @@
+"""Validación de reglas de negocio y coherencia entre foto y aplicativo."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
+
+from src.core.models import (
+    EXEMPT_LOTTERY_CODES,
+    ExtractedTicket,
+    LookupResult,
+    VALID_MOTIVOS,
+    VALID_NOTAS,
+    VALID_SERIES,
+    ValidationResult,
+    ZONA_NAMES,
+    ZONA_POR_SERIE,
+    normalize_numero,
+)
+
+try:
+    _BOGOTA_TZ = ZoneInfo("America/Bogota")
+except Exception:  # pragma: no cover
+    _BOGOTA_TZ = timezone(timedelta(hours=-5))
+
+
+def _now_bogota() -> datetime:
+    return datetime.now(_BOGOTA_TZ).replace(tzinfo=None)
+
+
+def is_exempt_minimum(lookup: LookupResult) -> bool:
+    """Replica `ca_es_producto_exento_minimo` de `anulados_reglas.php`."""
+    flag = str(lookup.modal_fields.get("es_exento_minimo", "")).strip()
+    if flag != "":
+        return flag == "1"
+
+    cod_lot = str(lookup.modal_fields.get("codigo_loteria", "")).strip()
+    if cod_lot in EXEMPT_LOTTERY_CODES:
+        return True
+
+    nombre = str(lookup.modal_fields.get("nombre_loteria") or lookup.loteria or "").upper()
+    return "DOMINGUERO" in nombre or "QUINCENAZO" in nombre
+
+
+def validate_series_for_zona(serie: str, zona: str) -> str | None:
+    """Valida que la serie pertenezca a la zona del grupo (ej. G1S->SERVIRED, G1M->MULTIRED)."""
+    serie_norm = (serie or "").strip().upper()
+    zona_norm = (zona or "").strip()
+    expected_zona = ZONA_POR_SERIE.get(serie_norm)
+    if expected_zona and zona_norm and expected_zona != zona_norm:
+        empresa_ok = ZONA_NAMES.get(expected_zona, expected_zona)
+        empresa_act = ZONA_NAMES.get(zona_norm, zona_norm)
+        return (
+            f"La serie {serie_norm} solo está habilitada para {empresa_ok} ({expected_zona}), "
+            f"no para {empresa_act} ({zona_norm})."
+        )
+    return None
+
+
+def parse_cierre_datetime(
+    fecha_sorteo: str,
+    hora_final: str,
+    dia_cierre: str | int | None = None,
+    ref_dt: datetime | None = None,
+) -> datetime | None:
+    """Replica `ca_evaluar_cierre_anulado` usando `fecha_sorteo` o `dia_cierre` (1=Dom .. 7=Sáb)."""
+    hora = (hora_final or "").strip()
+    if not hora:
+        return None
+
+    parsed_time = None
+    for tfmt in ("%H:%M:%S", "%H:%M"):
+        try:
+            parsed_time = datetime.strptime(hora, tfmt).time()
+            break
+        except ValueError:
+            continue
+    if parsed_time is None:
+        return None
+
+    fecha = (fecha_sorteo or "").strip()
+    for dfmt in ("%d/%m/%Y", "%Y-%m-%d"):
+        if fecha:
+            try:
+                d = datetime.strptime(fecha, dfmt).date()
+                return datetime.combine(d, parsed_time)
+            except ValueError:
+                continue
+
+    base = ref_dt or _now_bogota()
+    if dia_cierre is not None and str(dia_cierre).strip().isdigit():
+        dia_oracle = int(str(dia_cierre).strip())
+        if 1 <= dia_oracle <= 7:
+            objetivo_w = dia_oracle - 1  # 0=Dom .. 6=Sáb
+            actual_w = int(base.strftime("%w"))
+            salto = (objetivo_w - actual_w + 7) % 7
+            return datetime.combine((base + timedelta(days=salto)).date(), parsed_time)
+
+    return datetime.combine(base.date(), parsed_time)
+
+
+def validate_ticket_for_annulment(
+    extracted: ExtractedTicket,
+    lookup: LookupResult,
+    *,
+    zona: str = "",
+    min_confidence: float = 0.75,
+    require_price_match: bool = True,
+    price_tolerance_cop: float = 0.0,
+    now: datetime | None = None,
+) -> ValidationResult:
+    """Valida lectura, coincidencia de serie/precio y reglas de `anulados_reglas.php`."""
+    if extracted.confianza < min_confidence:
+        return ValidationResult(
+            ok=False,
+            status_on_fail="REVISION_MANUAL",
+            reason=(
+                f"Foto o mensaje poco claros (confianza {extracted.confianza:.2f} < {min_confidence:.2f}). "
+                "Envíe una foto más nítida."
+            ),
+        )
+
+    serie = (extracted.serie or "").strip().upper()
+    numero = normalize_numero(extracted.numero or "")
+    if serie not in VALID_SERIES or not numero:
+        return ValidationResult(
+            ok=False,
+            status_on_fail="REVISION_MANUAL",
+            reason="No se pudo leer con seguridad la serie y el número del formulario en la foto.",
+        )
+
+    zona_efectiva = (zona or lookup.zona or "").strip()
+    serie_zona_err = validate_series_for_zona(serie, zona_efectiva)
+    if serie_zona_err:
+        return ValidationResult(ok=False, status_on_fail="RECHAZADO", reason=serie_zona_err)
+
+    motivo = (extracted.motivo or "").strip().upper()
+    if motivo not in VALID_MOTIVOS:
+        return ValidationResult(
+            ok=False,
+            status_on_fail="REVISION_MANUAL",
+            reason="No se identificó un motivo válido (EN BLANCO, BIEN IMPRESO, MAL IMPRESO, NO IMPRESO o PROMOCIONAL).",
+        )
+
+    nota_raw = (extracted.nota or "").strip()
+    nota = next((n for n in VALID_NOTAS if n.lower() == nota_raw.lower()), None)
+    if not nota:
+        return ValidationResult(
+            ok=False,
+            status_on_fail="REVISION_MANUAL",
+            reason="No se identificó la causal (NOTA) obligatoria para la anulación.",
+        )
+
+    if lookup.not_found or not lookup.found:
+        return ValidationResult(
+            ok=False,
+            status_on_fail="RECHAZADO",
+            reason=f"El formulario {serie}{numero} no existe, su sorteo ya venció o no pertenece a la zona seleccionada.",
+        )
+
+    if lookup.already_annulled:
+        cod_txt = f" (código #{lookup.existing_codigo})" if lookup.existing_codigo else ""
+        return ValidationResult(
+            ok=False,
+            status_on_fail="DUPLICADO",
+            reason=f"El formulario {serie}{numero} ya aparece REGISTRADO / ANULADO en el aplicativo{cod_txt}.",
+        )
+
+    if lookup.closed:
+        msg = lookup.alert_message or (
+            f"La lotería {lookup.loteria} ya superó la hora de cierre ({lookup.fecha_sorteo} {lookup.hora_final})."
+        )
+        return ValidationResult(ok=False, status_on_fail="RECHAZADO", reason=msg)
+
+    expected_full_serie = f"{serie}{numero}"
+    if lookup.serie_completa and lookup.serie_completa.strip().upper() != expected_full_serie:
+        return ValidationResult(
+            ok=False,
+            status_on_fail="REVISION_MANUAL",
+            reason=(
+                f"La serie consultada ({expected_full_serie}) no coincide exactamente con la devuelta por "
+                f"el aplicativo ({lookup.serie_completa}). No se anula hasta verificar."
+            ),
+        )
+
+    if lookup.valor is None or lookup.valor <= 0:
+        return ValidationResult(
+            ok=False,
+            status_on_fail="RECHAZADO",
+            reason="El valor del formulario en el aplicativo debe ser mayor a cero para procesar la anulación.",
+        )
+
+    # Validación estricta de precio foto/mensaje vs aplicativo antes de anular
+    if require_price_match and extracted.valor_foto is None:
+        return ValidationResult(
+            ok=False,
+            status_on_fail="REVISION_MANUAL",
+            reason="No se pudo leer el precio en la foto/mensaje. Por favor verifique y vuelva a enviarlo.",
+        )
+
+    if extracted.valor_foto is not None:
+        diff = abs(float(extracted.valor_foto) - float(lookup.valor))
+        if diff > price_tolerance_cop:
+            return ValidationResult(
+                ok=False,
+                status_on_fail="REVISION_MANUAL",
+                reason=(
+                    f"El precio leído en la foto (${extracted.valor_foto:,}) no coincide. "
+                    "Por favor verifique y vuelva a enviarlo."
+                ).replace(",", "."),
+            )
+
+    if extracted.cedula_foto and lookup.documento:
+        ced_foto = "".join(ch for ch in extracted.cedula_foto if ch.isdigit())
+        ced_db = "".join(ch for ch in lookup.documento if ch.isdigit())
+        if len(ced_foto) >= 6 and len(ced_db) >= 6 and ced_foto[:6] != ced_db[:6]:
+            return ValidationResult(
+                ok=False,
+                status_on_fail="REVISION_MANUAL",
+                reason=(
+                    f"La cédula visible en la foto ({ced_foto[:6]}...) no coincide con la del colocador "
+                    f"en el sistema ({ced_db[:6]}...)."
+                ),
+            )
+
+    current_time = now.replace(tzinfo=None) if now else _now_bogota()
+    dia_cierre = lookup.modal_fields.get("dia_cierre")
+    cierre_dt = parse_cierre_datetime(lookup.fecha_sorteo, lookup.hora_final, dia_cierre=dia_cierre, ref_dt=current_time)
+    if cierre_dt is not None and current_time >= cierre_dt:
+        return ValidationResult(
+            ok=False,
+            status_on_fail="RECHAZADO",
+            reason=f"Lotería cerrada: el límite fue {lookup.fecha_sorteo} a las {lookup.hora_final}.",
+        )
+
+    exento = is_exempt_minimum(lookup)
+    if motivo == "PROMOCIONAL" and not exento:
+        return ValidationResult(
+            ok=False,
+            status_on_fail="RECHAZADO",
+            reason="El motivo PROMOCIONAL solo está habilitado para formularios de Domingueros y Quincenazos.",
+        )
+
+    if motivo == "BIEN IMPRESO" and not exento and lookup.valor < 6000:
+        return ValidationResult(
+            ok=False,
+            status_on_fail="RECHAZADO",
+            reason=(
+                f"Para motivo BIEN IMPRESO el valor del formulario (${int(lookup.valor):,}) "
+                "debe ser mayor o igual a $6.000 (excepto Domingueros y Quincenazos)."
+            ).replace(",", "."),
+        )
+
+    if not lookup.can_annul:
+        return ValidationResult(
+            ok=False,
+            status_on_fail="RECHAZADO",
+            reason=lookup.alert_message or "El aplicativo no habilitó el botón de registro para este formulario.",
+        )
+
+    return ValidationResult(
+        ok=True,
+        motivo=motivo,
+        nota=nota,
+        observaciones=(extracted.observaciones or "").strip(),
+    )

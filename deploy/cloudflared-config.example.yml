@@ -1,0 +1,11 @@
+# Plantilla opcional para Cloudflare Tunnel (cloudflared)
+# Recomendado si el servidor Ubuntu está en red privada sin puertos 80/443 abiertos a Internet.
+# Guardar en /etc/cloudflared/config.yml en Ubuntu.
+
+tunnel: TU_TUNNEL_ID
+credentials-file: /etc/cloudflared/TU_TUNNEL_ID.json
+
+ingress:
+  - hostname: bot-anulados.tudominio.com
+    service: http://127.0.0.1:8080
+  - service: http_status:404

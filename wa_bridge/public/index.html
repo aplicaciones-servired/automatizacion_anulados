@@ -1,0 +1,1036 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Bot de Anulados — Panel de Control</title>
+  <style>
+    :root {
+      --bg: #0b1120;
+      --surface: #111827;
+      --surface-2: #1e293b;
+      --border: #263348;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --green: #22c55e;
+      --yellow: #f59e0b;
+      --red: #ef4444;
+      --purple: #a855f7;
+      --radius: 12px;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+    }
+    .topbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 14px 22px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      position: sticky;
+      top: 0;
+      z-index: 20;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .brand h1 {
+      margin: 0;
+      font-size: 1.15rem;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+    }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 0.78rem;
+      font-weight: 600;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+    }
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--muted);
+    }
+    .pill.ready .dot { background: var(--green); box-shadow: 0 0 8px var(--green); }
+    .pill.qr .dot, .pill.paused .dot { background: var(--yellow); box-shadow: 0 0 8px var(--yellow); }
+    .pill.error .dot, .pill.disconnected .dot { background: var(--red); }
+    .pill.prod { border-color: rgba(34, 197, 94, 0.4); color: #86efac; }
+    .pill.dry { border-color: rgba(245, 158, 11, 0.45); color: #fde68a; }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    button, .btn {
+      cursor: pointer;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      padding: 7px 13px;
+      border-radius: 8px;
+      font-size: 0.84rem;
+      font-weight: 600;
+      transition: background 0.15s, border-color 0.15s;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    button:hover, .btn:hover { background: #293548; border-color: #3b4f6e; }
+    button.primary { background: #0284c7; border-color: #0ea5e9; color: #fff; }
+    button.primary:hover { background: #0369a1; }
+    button.warn { border-color: rgba(245, 158, 11, 0.5); color: #fcd34d; }
+    button.danger { border-color: rgba(239, 68, 68, 0.5); color: #fca5a5; }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    .tabs {
+      display: flex;
+      gap: 6px;
+      padding: 10px 22px 0;
+      border-bottom: 1px solid var(--border);
+      background: var(--surface);
+      overflow-x: auto;
+    }
+    .tab-btn {
+      background: transparent;
+      border: none;
+      border-bottom: 2px solid transparent;
+      border-radius: 0;
+      padding: 10px 14px;
+      color: var(--muted);
+      font-weight: 600;
+    }
+    .tab-btn.active {
+      color: var(--accent);
+      border-bottom-color: var(--accent);
+      background: transparent;
+    }
+    .container {
+      max-width: 1380px;
+      margin: 0 auto;
+      padding: 20px;
+    }
+    .tab-panel { display: none; }
+    .tab-panel.active { display: block; }
+    .grid-kpis {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 14px;
+      margin-bottom: 18px;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px;
+    }
+    .card h2, .card h3 {
+      margin: 0 0 10px;
+      font-size: 0.96rem;
+      color: #f8fafc;
+    }
+    .kpi-label { font-size: 0.78rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+    .kpi-val { font-size: 1.65rem; font-weight: 700; margin: 4px 0; }
+    .kpi-sub { font-size: 0.82rem; color: var(--muted); }
+    .split {
+      display: grid;
+      grid-template-columns: 360px 1fr;
+      gap: 16px;
+      margin-bottom: 18px;
+    }
+    .split-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 16px;
+      margin-bottom: 18px;
+    }
+    @media (max-width: 960px) {
+      .split, .split-2 { grid-template-columns: 1fr; }
+    }
+    .qr-box {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      min-height: 310px;
+    }
+    .qr-frame {
+      background: #ffffff;
+      padding: 12px;
+      border-radius: 12px;
+      width: 240px;
+      height: 240px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin: 10px 0;
+    }
+    .qr-frame svg { width: 100%; height: 100%; display: block; }
+    .chart-bars {
+      display: flex;
+      align-items: flex-end;
+      gap: 10px;
+      height: 150px;
+      padding-top: 14px;
+    }
+    .bar-col {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      height: 100%;
+      justify-content: flex-end;
+      gap: 4px;
+    }
+    .bar-stack {
+      width: 100%;
+      max-width: 38px;
+      background: var(--surface-2);
+      border-radius: 6px 6px 2px 2px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column-reverse;
+      min-height: 4px;
+    }
+    .bar-ok { background: var(--green); }
+    .bar-fail { background: var(--yellow); }
+    .bar-num { font-size: 0.74rem; color: var(--text); font-weight: 600; }
+    .bar-lbl { font-size: 0.72rem; color: var(--muted); }
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-bottom: 14px;
+      align-items: center;
+    }
+    input, select {
+      background: var(--bg);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-size: 0.85rem;
+    }
+    input[type="text"], input[type="password"], input[type="search"] { min-width: 210px; }
+    .table-wrap { overflow-x: auto; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.84rem;
+    }
+    th, td {
+      text-align: left;
+      padding: 9px 10px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: middle;
+    }
+    th { color: var(--muted); font-weight: 600; font-size: 0.76rem; text-transform: uppercase; }
+    tr:hover td { background: rgba(30, 41, 59, 0.55); }
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 6px;
+      font-size: 0.74rem;
+      font-weight: 700;
+    }
+    .badge-ANULADO { background: rgba(34, 197, 94, 0.16); color: #86efac; }
+    .badge-REVISION_MANUAL { background: rgba(245, 158, 11, 0.18); color: #fde68a; }
+    .badge-RECHAZADO, .badge-ERROR { background: rgba(239, 68, 68, 0.18); color: #fca5a5; }
+    .badge-DUPLICADO { background: rgba(148, 163, 184, 0.18); color: #cbd5e1; }
+    .badge-DRY_RUN { background: rgba(168, 85, 247, 0.2); color: #d8b4fe; }
+    .badge-IGNORADO { background: rgba(100, 116, 139, 0.2); color: #94a3b8; }
+    .log-box {
+      background: #060a14;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+      height: 480px;
+      overflow-y: auto;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.8rem;
+    }
+    .log-line { padding: 2px 0; border-bottom: 1px solid rgba(38, 51, 72, 0.35); word-break: break-word; }
+    .log-ts { color: #64748b; margin-right: 6px; }
+    .log-INFO { color: #38bdf8; }
+    .log-WARN { color: #fbbf24; }
+    .log-ERROR { color: #f87171; }
+    .muted { color: var(--muted); }
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(2, 6, 23, 0.78);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 18px;
+      z-index: 50;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      max-width: 880px;
+      width: 100%;
+      max-height: 90vh;
+      overflow-y: auto;
+      padding: 20px;
+    }
+    .modal-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 14px;
+    }
+    .detail-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 16px;
+    }
+    @media (max-width: 760px) { .detail-grid { grid-template-columns: 1fr; } }
+    .photo-preview {
+      max-width: 100%;
+      max-height: 440px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      object-fit: contain;
+      background: #020617;
+    }
+    .kv { display: grid; grid-template-columns: 140px 1fr; gap: 6px 10px; font-size: 0.85rem; }
+    .kv dt { color: var(--muted); font-weight: 600; }
+    .kv dd { margin: 0; word-break: break-word; }
+    .login-screen {
+      min-height: 100vh;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+    .login-screen.open { display: flex; }
+    .login-card { width: 100%; max-width: 380px; }
+    .toast {
+      position: fixed;
+      bottom: 18px;
+      right: 18px;
+      background: var(--surface-2);
+      border: 1px solid var(--accent);
+      color: var(--text);
+      padding: 10px 14px;
+      border-radius: 10px;
+      font-size: 0.85rem;
+      z-index: 60;
+      display: none;
+    }
+    .toast.show { display: block; }
+  </style>
+</head>
+<body>
+  <div id="loginScreen" class="login-screen">
+    <div class="card login-card">
+      <h2>Acceso al Panel — Bot de Anulados</h2>
+      <p class="muted" style="font-size:0.86rem;">Ingresa la contraseña configurada en <code>DASHBOARD_PASSWORD</code>.</p>
+      <form id="loginForm" style="display:flex; flex-direction:column; gap:10px; margin-top:12px;">
+        <input id="loginPassword" type="password" placeholder="Contraseña" required autocomplete="current-password" />
+        <button type="submit" class="primary">Entrar</button>
+        <div id="loginError" class="muted" style="color:#fca5a5; font-size:0.82rem;"></div>
+      </form>
+    </div>
+  </div>
+
+  <div id="appShell" style="display:none;">
+    <header class="topbar">
+      <div class="brand">
+        <h1>Bot de Anulados</h1>
+        <span id="statusPill" class="pill"><span class="dot"></span><span id="statusText">Iniciando...</span></span>
+        <span id="modePill" class="pill">—</span>
+      </div>
+      <div class="controls">
+        <button id="btnPause" onclick="togglePause()">Pausar cola</button>
+        <button onclick="runControl('catchup', 'Barrido inicial ejecutado')">Barrido ahora</button>
+        <button class="warn" onclick="confirmControl('logout', '¿Cerrar sesión de WhatsApp para generar un QR nuevo?', 'Sesión cerrada; generando QR...')">Nuevo QR</button>
+        <button onclick="confirmControl('restart', '¿Reiniciar el cliente de WhatsApp Web?', 'Reiniciando cliente WhatsApp...')">Reiniciar</button>
+        <button id="btnLogoutAuth" style="display:none;" onclick="logoutAuth()">Salir</button>
+      </div>
+    </header>
+
+    <nav class="tabs">
+      <button class="tab-btn active" data-tab="panel" onclick="switchTab('panel')">Panel y QR</button>
+      <button class="tab-btn" data-tab="records" onclick="switchTab('records')">Registros</button>
+      <button class="tab-btn" data-tab="logs" onclick="switchTab('logs')">Logs en Vivo</button>
+      <button class="tab-btn" data-tab="config" onclick="switchTab('config')">Configuración y Catálogo PDV</button>
+    </nav>
+
+    <main class="container">
+      <!-- TAB 1: PANEL Y QR -->
+      <section id="tab-panel" class="tab-panel active">
+        <div class="split">
+          <div class="card qr-box" id="qrCard">
+            <h2 id="qrTitle">Vinculación WhatsApp</h2>
+            <div id="qrContent" class="muted">Cargando estado de WhatsApp...</div>
+          </div>
+
+          <div>
+            <div class="grid-kpis">
+              <div class="card">
+                <div class="kpi-label">Anulados Hoy</div>
+                <div class="kpi-val" id="kpiAnuladosHoy">0</div>
+                <div class="kpi-sub" id="kpiAnuladosTotal">Total histórico: 0</div>
+              </div>
+              <div class="card">
+                <div class="kpi-label">Valor Anulado Hoy</div>
+                <div class="kpi-val" id="kpiValorHoy">$0</div>
+                <div class="kpi-sub" id="kpiValorTotal">Histórico: $0</div>
+              </div>
+              <div class="card">
+                <div class="kpi-label">Revisión / Rechazados</div>
+                <div class="kpi-val" id="kpiFallosHoy">0</div>
+                <div class="kpi-sub" id="kpiFallosTotal">Histórico: 0</div>
+              </div>
+              <div class="card">
+                <div class="kpi-label">Cola FIFO / Activo</div>
+                <div class="kpi-val" id="kpiQueue">0</div>
+                <div class="kpi-sub" id="kpiUptime">Uptime: 0s</div>
+              </div>
+            </div>
+
+            <div class="split-2">
+              <div class="card">
+                <h3>Por Empresa</h3>
+                <div id="zonaBreakdown" class="muted">Sin registros aún.</div>
+              </div>
+              <div class="card">
+                <h3>Actividad últimos 7 días</h3>
+                <div id="chart7d" class="chart-bars"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+            <h2 style="margin:0;">Últimos registros procesados</h2>
+            <button onclick="switchTab('records')">Ver todos</button>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Fecha</th><th>Empresa</th><th>Formulario</th><th>Valor</th><th>Estado</th><th>Código</th><th>Solicitante</th><th></th>
+                </tr>
+              </thead>
+              <tbody id="recentTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 2: REGISTROS -->
+      <section id="tab-records" class="tab-panel">
+        <div class="card">
+          <div class="toolbar">
+            <input id="recSearch" type="search" placeholder="Buscar formulario, código, solicitante, PDV..." />
+            <select id="recEstado">
+              <option value="">Todos los estados</option>
+              <option value="ANULADO">ANULADO</option>
+              <option value="REVISION_MANUAL">REVISION_MANUAL</option>
+              <option value="RECHAZADO">RECHAZADO</option>
+              <option value="DUPLICADO">DUPLICADO</option>
+              <option value="DRY_RUN">DRY_RUN</option>
+              <option value="IGNORADO">IGNORADO</option>
+              <option value="ERROR">ERROR</option>
+            </select>
+            <select id="recZona">
+              <option value="">Todas las empresas</option>
+              <option value="39628">SERVIRED (39628)</option>
+              <option value="39627">MULTIRED (39627)</option>
+            </select>
+            <button class="primary" onclick="loadRecords(0)">Buscar</button>
+            <button onclick="exportCsv()">Exportar CSV</button>
+            <span id="recTotalInfo" class="muted" style="margin-left:auto;"></span>
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>ID</th><th>Fecha</th><th>Empresa</th><th>Formulario</th><th>Valor</th><th>Estado</th><th>Código</th><th>Solicitante</th><th>Observación</th><th></th>
+                </tr>
+              </thead>
+              <tbody id="recordsTableBody"></tbody>
+            </table>
+          </div>
+
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-top:12px;">
+            <button id="btnPrevPage" onclick="changePage(-1)">Anterior</button>
+            <span id="pageLabel" class="muted">Página 1</span>
+            <button id="btnNextPage" onclick="changePage(1)">Siguiente</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 3: LOGS -->
+      <section id="tab-logs" class="tab-panel">
+        <div class="card">
+          <div class="toolbar">
+            <select id="logLevelFilter" onchange="renderLogs()">
+              <option value="">Todos los niveles</option>
+              <option value="INFO">INFO</option>
+              <option value="WARN">WARN</option>
+              <option value="ERROR">ERROR</option>
+            </select>
+            <select id="logSourceFilter" onchange="renderLogs()">
+              <option value="">Todos los orígenes</option>
+              <option value="wa_bridge">wa_bridge</option>
+              <option value="python">python</option>
+              <option value="dashboard">dashboard</option>
+            </select>
+            <label style="font-size:0.84rem; display:inline-flex; align-items:center; gap:6px;">
+              <input type="checkbox" id="logAutoScroll" checked /> Auto-scroll
+            </label>
+            <button onclick="clearLogsView()">Limpiar vista</button>
+          </div>
+          <div id="logBox" class="log-box"></div>
+        </div>
+      </section>
+
+      <!-- TAB 4: CONFIG Y CATÁLOGO -->
+      <section id="tab-config" class="tab-panel">
+        <div class="split-2">
+          <div class="card">
+            <h2>Configuración activa (saneada)</h2>
+            <dl id="configKv" class="kv"></dl>
+          </div>
+          <div class="card">
+            <h2>Catálogo Puntos de Venta</h2>
+            <div class="toolbar">
+              <input id="catSearch" type="search" placeholder="Buscar código o nombre PDV..." />
+              <select id="catZona">
+                <option value="">Todas las zonas</option>
+                <option value="39628">SERVIRED (39628)</option>
+                <option value="39627">MULTIRED (39627)</option>
+              </select>
+              <button class="primary" onclick="loadCatalog()">Filtrar</button>
+            </div>
+            <div class="table-wrap" style="max-height:380px; overflow-y:auto;">
+              <table>
+                <thead>
+                  <tr><th>Zona</th><th>Código</th><th>Nombre</th><th>Subzona</th></tr>
+                </thead>
+                <tbody id="catalogTableBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- MODAL DETALLE -->
+  <div id="detailModal" class="modal-backdrop" onclick="if (event.target === this) closeModal()">
+    <div class="modal">
+      <div class="modal-head">
+        <h2 id="modalTitle" style="margin:0;">Detalle de solicitud</h2>
+        <button onclick="closeModal()">Cerrar</button>
+      </div>
+      <div id="modalBody" class="detail-grid"></div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+  <script>
+    const ZONA_MAP = { '39628': 'SERVIRED', '39627': 'MULTIRED' };
+    const STATUS_LABELS = {
+      starting: ['Iniciando...', ''],
+      qr: ['Esperando QR', 'qr'],
+      authenticated: ['Autenticado', ''],
+      ready: ['Conectado', 'ready'],
+      paused: ['Pausado', 'paused'],
+      disconnected: ['Desconectado', 'disconnected'],
+      auth_failure: ['Error Auth', 'error'],
+      error: ['Error', 'error'],
+    };
+
+    let currentStatus = null;
+    let eventSource = null;
+    let logEntries = [];
+    let currentOffset = 0;
+    const pageLimit = 30;
+    let lastTotalRecords = 0;
+
+    function escapeHtml(value) {
+      return String(value === null || value === undefined ? '' : value)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function formatMoney(val) {
+      if (val === null || val === undefined || val === '') return 'N/D';
+      const num = Number(val);
+      if (!Number.isFinite(num)) return String(val);
+      return '$' + Math.round(num).toLocaleString('es-CO');
+    }
+
+    function formatUptime(sec) {
+      const s = Math.max(0, Number(sec || 0));
+      const h = Math.floor(s / 3600);
+      const m = Math.floor((s % 3600) / 60);
+      const r = s % 60;
+      if (h > 0) return `${h}h ${m}m`;
+      if (m > 0) return `${m}m ${r}s`;
+      return `${r}s`;
+    }
+
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.classList.add('show');
+      setTimeout(() => el.classList.remove('show'), 3200);
+    }
+
+    async function apiFetch(url, opts = {}) {
+      const resp = await fetch(url, opts);
+      if (resp.status === 401) {
+        showLogin(true);
+        throw new Error('Sesión expirada');
+      }
+      const ct = resp.headers.get('content-type') || '';
+      if (ct.includes('application/json')) {
+        const data = await resp.json();
+        if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`);
+        return data;
+      }
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      return resp;
+    }
+
+    function showLogin(show) {
+      document.getElementById('loginScreen').classList.toggle('open', show);
+      document.getElementById('appShell').style.display = show ? 'none' : 'block';
+    }
+
+    document.getElementById('loginForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const errEl = document.getElementById('loginError');
+      errEl.textContent = '';
+      try {
+        const password = document.getElementById('loginPassword').value;
+        await apiFetch('/api/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ password }),
+        });
+        document.getElementById('loginPassword').value = '';
+        await bootstrapApp();
+      } catch (err) {
+        errEl.textContent = err.message;
+      }
+    });
+
+    async function logoutAuth() {
+      await fetch('/api/logout', { method: 'POST' });
+      if (eventSource) {
+        eventSource.close();
+        eventSource = null;
+      }
+      showLogin(true);
+    }
+
+    function switchTab(tabName) {
+      document.querySelectorAll('.tab-btn').forEach((btn) => {
+        btn.classList.toggle('active', btn.dataset.tab === tabName);
+      });
+      document.querySelectorAll('.tab-panel').forEach((panel) => {
+        panel.classList.toggle('active', panel.id === `tab-${tabName}`);
+      });
+      if (tabName === 'records') loadRecords(currentOffset);
+      if (tabName === 'config') loadCatalog();
+    }
+
+    function renderStatus(st) {
+      currentStatus = st;
+      const effectiveKey = st.paused && st.status === 'ready' ? 'paused' : (st.status || 'starting');
+      const [label, cls] = STATUS_LABELS[effectiveKey] || [effectiveKey, ''];
+
+      const pill = document.getElementById('statusPill');
+      pill.className = `pill ${cls}`;
+      document.getElementById('statusText').textContent = label;
+
+      const cfg = st.config || {};
+      const modePill = document.getElementById('modePill');
+      if (cfg.dry_run) {
+        modePill.className = 'pill dry';
+        modePill.textContent = 'MODO SIMULACIÓN (DRY_RUN)';
+      } else {
+        modePill.className = 'pill prod';
+        modePill.textContent = 'PRODUCCIÓN (REALES)';
+      }
+
+      const btnPause = document.getElementById('btnPause');
+      btnPause.textContent = st.paused ? 'Reanudar cola' : 'Pausar cola';
+
+      document.getElementById('btnLogoutAuth').style.display = cfg.auth_enabled ? 'inline-flex' : 'none';
+      document.getElementById('kpiQueue').textContent = String(st.queue_length || 0);
+      document.getElementById('kpiUptime').textContent = `Activo: ${formatUptime(st.uptime_sec)}`;
+
+      const qrTitle = document.getElementById('qrTitle');
+      const qrContent = document.getElementById('qrContent');
+
+      if (st.qr_svg) {
+        qrTitle.textContent = 'Escanea este código QR';
+        qrContent.innerHTML =
+          `<div class="qr-frame">${st.qr_svg}</div>` +
+          `<div class="muted" style="font-size:0.82rem;">WhatsApp &rarr; Dispositivos vinculados &rarr; Vincular dispositivo</div>`;
+      } else if (st.status === 'ready') {
+        qrTitle.textContent = 'WhatsApp Conectado';
+        const groupsHtml = (st.monitored_groups || []).length
+          ? (st.monitored_groups || [])
+              .map((g) => `<span class="pill ready" style="margin:3px;">${escapeHtml(g.name)} (${escapeHtml(g.zona)})</span>`)
+              .join('')
+          : '<span class="muted">Sincronizando grupos...</span>';
+        const currentHtml = st.current_item
+          ? `<div style="margin-top:10px; font-size:0.82rem;">Procesando: <strong>${escapeHtml(st.current_item.grupo)}</strong> (${escapeHtml(st.current_item.remitente || '')})</div>`
+          : `<div class="muted" style="margin-top:10px; font-size:0.82rem;">En espera de nuevas fotos...</div>`;
+        qrContent.innerHTML = `<div>${groupsHtml}</div>${currentHtml}`;
+      } else {
+        qrTitle.textContent = 'Estado de WhatsApp';
+        const extra = st.last_error ? `<div style="color:#fca5a5; margin-top:8px;">${escapeHtml(st.last_error)}</div>` : '';
+        qrContent.innerHTML = `<div>${escapeHtml(label)}</div>${extra}`;
+      }
+
+      renderConfig(cfg);
+    }
+
+    function renderConfig(cfg) {
+      const rows = [
+        ['Modo operación', cfg.dry_run ? 'Simulación (DRY_RUN)' : 'Producción real'],
+        ['Backend', cfg.backend_mode === 'db' ? 'Oracle + MySQL directo' : 'Web Control Anulados'],
+        ['Usuario registro', cfg.bot_db_user_label || 'BOT_ANULADOS'],
+        ['Modelo Gemini', cfg.gemini_model || '-'],
+        ['Confianza mínima', String(cfg.min_confidence ?? '-')],
+        ['Validar precio exacto', cfg.require_price_match ? `Sí (tolerancia ${cfg.price_tolerance_cop})` : 'No'],
+        ['Alertas privadas', cfg.wa_alert_phone || 'Desactivadas'],
+        ['Fotos propias', cfg.wa_process_own_photos ? 'Sí' : 'No'],
+        ['Catch-up al iniciar', `${cfg.wa_process_last_on_start || 0} últimas fotos`],
+        ['Grupos configurados', Object.entries(cfg.wa_groups || {}).map(([n, z]) => `${n} (${z})`).join(', ') || '-'],
+      ];
+      document.getElementById('configKv').innerHTML = rows
+        .map(([k, v]) => `<dt>${escapeHtml(k)}</dt><dd>${escapeHtml(v)}</dd>`)
+        .join('');
+    }
+
+    function renderStats(stats) {
+      const byEstado = stats.by_estado || {};
+      const todayEstado = stats.today_by_estado || {};
+
+      const anuladosHoy = todayEstado.ANULADO || 0;
+      const anuladosTotal = byEstado.ANULADO || 0;
+      const fallosHoy = (todayEstado.REVISION_MANUAL || 0) + (todayEstado.RECHAZADO || 0) + (todayEstado.ERROR || 0);
+      const fallosTotal = (byEstado.REVISION_MANUAL || 0) + (byEstado.RECHAZADO || 0) + (byEstado.ERROR || 0);
+
+      document.getElementById('kpiAnuladosHoy').textContent = String(anuladosHoy);
+      document.getElementById('kpiAnuladosTotal').textContent = `Total histórico: ${anuladosTotal} (de ${stats.total || 0} eventos)`;
+      document.getElementById('kpiValorHoy').textContent = formatMoney(stats.valor_anulado_hoy || 0);
+      document.getElementById('kpiValorTotal').textContent = `Histórico: ${formatMoney(stats.valor_anulado_total || 0)}`;
+      document.getElementById('kpiFallosHoy').textContent = String(fallosHoy);
+      document.getElementById('kpiFallosTotal').textContent = `Histórico: ${fallosTotal}`;
+
+      const byZona = stats.by_zona || {};
+      const zonaHtml = ['39628', '39627'].map((z) => {
+        const info = byZona[z] || { total: 0, anulados: 0, valor_anulado: 0 };
+        return (
+          `<div style="display:flex; justify-content:space-between; padding:6px 0; border-bottom:1px solid var(--border);">` +
+          `<span><strong>${escapeHtml(ZONA_MAP[z] || z)}</strong> <span class="muted">(${z})</span></span>` +
+          `<span>${info.anulados} anulados / ${info.total} total &middot; ${formatMoney(info.valor_anulado)}</span>` +
+          `</div>`
+        );
+      }).join('');
+      document.getElementById('zonaBreakdown').innerHTML = zonaHtml;
+
+      const daily = stats.daily_7d || [];
+      const maxVal = Math.max(1, ...daily.map((d) => d.total || 0));
+      document.getElementById('chart7d').innerHTML = daily.map((d) => {
+        const okH = Math.round(((d.anulados || 0) / maxVal) * 100);
+        const failH = Math.round(((d.fallos || 0) / maxVal) * 100);
+        const label = (d.day || '').slice(5);
+        return (
+          `<div class="bar-col" title="${escapeHtml(d.day)}: ${d.anulados} anulados, ${d.fallos} fallos (${d.total} total)">` +
+          `<div class="bar-num">${d.total || 0}</div>` +
+          `<div class="bar-stack" style="height:${Math.max(4, Math.round(((d.total || 0) / maxVal) * 100))}%">` +
+          `<div class="bar-ok" style="height:${okH ? Math.max(15, okH) : 0}%"></div>` +
+          `<div class="bar-fail" style="height:${failH ? Math.max(15, failH) : 0}%"></div>` +
+          `</div>` +
+          `<div class="bar-lbl">${escapeHtml(label)}</div>` +
+          `</div>`
+        );
+      }).join('');
+    }
+
+    function renderRecordRows(items, targetId, compact = false) {
+      const tbody = document.getElementById(targetId);
+      if (!items || items.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="${compact ? 8 : 10}" class="muted">No hay registros para mostrar.</td></tr>`;
+        return;
+      }
+      tbody.innerHTML = items.map((item) => {
+        const empresa = ZONA_MAP[item.zona] || item.zona || '-';
+        const form = `${item.serie || ''}${item.numero || ''}` || '-';
+        const badgeCls = `badge badge-${escapeHtml(item.estado || '')}`;
+        if (compact) {
+          return (
+            `<tr>` +
+            `<td>${escapeHtml((item.created_at || '').replace('T', ' '))}</td>` +
+            `<td>${escapeHtml(empresa)}</td>` +
+            `<td><code>${escapeHtml(form)}</code></td>` +
+            `<td>${escapeHtml(formatMoney(item.valor))}</td>` +
+            `<td><span class="${badgeCls}">${escapeHtml(item.estado)}</span></td>` +
+            `<td>${escapeHtml(item.codigo_generado || '-')}</td>` +
+            `<td>${escapeHtml(item.remitente || '-')}</td>` +
+            `<td><button onclick="openDetail(${Number(item.id)})">Ver</button></td>` +
+            `</tr>`
+          );
+        }
+        return (
+          `<tr>` +
+          `<td>${Number(item.id)}</td>` +
+          `<td>${escapeHtml((item.created_at || '').replace('T', ' '))}</td>` +
+          `<td>${escapeHtml(empresa)}</td>` +
+          `<td><code>${escapeHtml(form)}</code></td>` +
+          `<td>${escapeHtml(formatMoney(item.valor))}</td>` +
+          `<td><span class="${badgeCls}">${escapeHtml(item.estado)}</span></td>` +
+          `<td>${escapeHtml(item.codigo_generado || '-')}</td>` +
+          `<td>${escapeHtml(item.remitente || '-')}</td>` +
+          `<td>${escapeHtml((item.observaciones || '').slice(0, 45))}</td>` +
+          `<td><button onclick="openDetail(${Number(item.id)})">Ver</button></td>` +
+          `</tr>`
+        );
+      }).join('');
+    }
+
+    async function loadStatsAndRecent() {
+      const [stats, recent] = await Promise.all([
+        apiFetch('/api/stats'),
+        apiFetch('/api/records?limit=8&offset=0'),
+      ]);
+      renderStats(stats);
+      renderRecordRows(recent.items || [], 'recentTableBody', true);
+    }
+
+    async function loadRecords(offset = 0) {
+      currentOffset = Math.max(0, offset);
+      const q = new URLSearchParams({
+        search: document.getElementById('recSearch').value.trim(),
+        estado: document.getElementById('recEstado').value,
+        zona: document.getElementById('recZona').value,
+        limit: String(pageLimit),
+        offset: String(currentOffset),
+      });
+      const data = await apiFetch(`/api/records?${q.toString()}`);
+      lastTotalRecords = data.total || 0;
+      renderRecordRows(data.items || [], 'recordsTableBody', false);
+      const page = Math.floor(currentOffset / pageLimit) + 1;
+      const totalPages = Math.max(1, Math.ceil(lastTotalRecords / pageLimit));
+      document.getElementById('recTotalInfo').textContent = `${lastTotalRecords} registro(s)`;
+      document.getElementById('pageLabel').textContent = `Página ${page} de ${totalPages}`;
+      document.getElementById('btnPrevPage').disabled = currentOffset <= 0;
+      document.getElementById('btnNextPage').disabled = currentOffset + pageLimit >= lastTotalRecords;
+    }
+
+    function changePage(delta) {
+      const next = Math.max(0, currentOffset + delta * pageLimit);
+      if (next < lastTotalRecords || delta < 0) {
+        loadRecords(next);
+      }
+    }
+
+    function exportCsv() {
+      const q = new URLSearchParams({
+        search: document.getElementById('recSearch').value.trim(),
+        estado: document.getElementById('recEstado').value,
+        zona: document.getElementById('recZona').value,
+      });
+      window.location.href = `/api/records/export.csv?${q.toString()}`;
+    }
+
+    async function openDetail(id) {
+      try {
+        const rec = await apiFetch(`/api/records/${Number(id)}`);
+        document.getElementById('modalTitle').textContent = `Solicitud #${rec.id} — ${rec.estado}`;
+        const form = `${rec.serie || ''}${rec.numero || ''}` || 'No identificado';
+        const infoHtml =
+          `<dl class="kv">` +
+          `<dt>Fecha</dt><dd>${escapeHtml(rec.created_at)}</dd>` +
+          `<dt>Grupo / Zona</dt><dd>${escapeHtml(rec.grupo)} (${escapeHtml(ZONA_MAP[rec.zona] || rec.zona)})</dd>` +
+          `<dt>Solicitante</dt><dd>${escapeHtml(rec.remitente || '-')}</dd>` +
+          `<dt>Formulario</dt><dd><code>${escapeHtml(form)}</code></dd>` +
+          `<dt>Valor</dt><dd>${escapeHtml(formatMoney(rec.valor))}</dd>` +
+          `<dt>Estado</dt><dd><span class="badge badge-${escapeHtml(rec.estado)}">${escapeHtml(rec.estado)}</span></dd>` +
+          `<dt>Código generado</dt><dd>${escapeHtml(rec.codigo_generado || '-')}</dd>` +
+          `<dt>Motivo / Causal</dt><dd>${escapeHtml(rec.motivo || '-')} / ${escapeHtml(rec.nota || '-')}</dd>` +
+          `<dt>Observación</dt><dd>${escapeHtml(rec.observaciones || '-')}</dd>` +
+          `<dt>Mensaje WhatsApp</dt><dd>${escapeHtml(rec.texto_mensaje || '-')}</dd>` +
+          `<dt>Detalle</dt><dd>${escapeHtml(rec.detalle || '-')}</dd>` +
+          `</dl>`;
+        const photoHtml = rec.foto_name
+          ? `<div style="text-align:center;"><img class="photo-preview" src="/api/photo/${encodeURIComponent(rec.foto_name)}" alt="Foto formulario" /></div>`
+          : `<div class="muted">Sin imagen asociada.</div>`;
+        document.getElementById('modalBody').innerHTML = `<div>${infoHtml}</div><div>${photoHtml}</div>`;
+        document.getElementById('detailModal').classList.add('open');
+      } catch (err) {
+        showToast(`Error cargando detalle: ${err.message}`);
+      }
+    }
+
+    function closeModal() {
+      document.getElementById('detailModal').classList.remove('open');
+    }
+
+    async function loadCatalog() {
+      const q = new URLSearchParams({
+        zona: document.getElementById('catZona').value,
+        search: document.getElementById('catSearch').value.trim(),
+        limit: '300',
+      });
+      const data = await apiFetch(`/api/catalog?${q.toString()}`);
+      const tbody = document.getElementById('catalogTableBody');
+      if (!data.items || data.items.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="4" class="muted">Sin resultados en el catálogo.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = data.items.map((pv) => (
+        `<tr>` +
+        `<td>${escapeHtml(ZONA_MAP[pv.zona] || pv.zona)}</td>` +
+        `<td><code>${escapeHtml(pv.codigo_pdv)}</code></td>` +
+        `<td>${escapeHtml(pv.nombre_pdv)}</td>` +
+        `<td>${escapeHtml(pv.subzona || '-')}</td>` +
+        `</tr>`
+      )).join('');
+    }
+
+    function renderLogs() {
+      const lvl = document.getElementById('logLevelFilter').value;
+      const src = document.getElementById('logSourceFilter').value;
+      const filtered = logEntries.filter((l) => (!lvl || l.level === lvl) && (!src || l.source === src));
+      const box = document.getElementById('logBox');
+      box.innerHTML = filtered.map((l) => (
+        `<div class="log-line">` +
+        `<span class="log-ts">${escapeHtml((l.ts || '').slice(11, 19))}</span>` +
+        `<span class="log-${escapeHtml(l.level)}">[${escapeHtml(l.level)}] [${escapeHtml(l.source)}]</span> ` +
+        `${escapeHtml(l.message)}` +
+        `</div>`
+      )).join('');
+      if (document.getElementById('logAutoScroll').checked) {
+        box.scrollTop = box.scrollHeight;
+      }
+    }
+
+    function clearLogsView() {
+      logEntries = [];
+      renderLogs();
+    }
+
+    async function runControl(action, okMsg) {
+      try {
+        const res = await apiFetch(`/api/control/${action}`, { method: 'POST' });
+        if (res.status) renderStatus(res.status);
+        showToast(okMsg);
+      } catch (err) {
+        showToast(`Error: ${err.message}`);
+      }
+    }
+
+    function togglePause() {
+      if (currentStatus && currentStatus.paused) {
+        runControl('resume', 'Cola reanudada');
+      } else {
+        runControl('pause', 'Cola pausada');
+      }
+    }
+
+    function confirmControl(action, question, okMsg) {
+      if (window.confirm(question)) {
+        runControl(action, okMsg);
+      }
+    }
+
+    function connectSse() {
+      if (eventSource) eventSource.close();
+      eventSource = new EventSource('/api/events');
+      eventSource.addEventListener('status', (ev) => {
+        try {
+          renderStatus(JSON.parse(ev.data));
+        } catch {}
+      });
+      eventSource.addEventListener('log', (ev) => {
+        try {
+          logEntries.push(JSON.parse(ev.data));
+          if (logEntries.length > 400) logEntries.shift();
+          renderLogs();
+        } catch {}
+      });
+      eventSource.addEventListener('record_processed', () => {
+        loadStatsAndRecent().catch(() => {});
+        if (document.getElementById('tab-records').classList.contains('active')) {
+          loadRecords(currentOffset).catch(() => {});
+        }
+      });
+    }
+
+    async function bootstrapApp() {
+      const auth = await (await fetch('/api/auth/me')).json();
+      if (auth.auth_required && !auth.authenticated) {
+        showLogin(true);
+        return;
+      }
+      showLogin(false);
+      const [statusData, logsData] = await Promise.all([
+        apiFetch('/api/status'),
+        apiFetch('/api/logs'),
+      ]);
+      renderStatus(statusData);
+      logEntries = logsData.items || [];
+      renderLogs();
+      await loadStatsAndRecent();
+      connectSse();
+    }
+
+    document.getElementById('recSearch').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') loadRecords(0);
+    });
+    document.getElementById('catSearch').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') loadCatalog();
+    });
+
+    setInterval(() => {
+      if (document.getElementById('appShell').style.display !== 'none') {
+        apiFetch('/api/status').then(renderStatus).catch(() => {});
+      }
+    }, 15000);
+
+    bootstrapApp().catch((err) => {
+      console.error(err);
+    });
+  </script>
+</body>
+</html>

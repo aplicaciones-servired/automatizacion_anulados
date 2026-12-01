@@ -1,0 +1,9 @@
+requests>=2.31.0
+playwright>=1.50.0
+pydantic>=2.8.0
+opencv-python>=4.10.0
+pillow>=10.0.0
+oracledb>=2.4.0
+pymysql>=1.1.0
+# Opcional para OCR 100% offline sin Gemini API:
+# rapidocr-onnxruntime>=1.4.0

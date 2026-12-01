@@ -1,0 +1,1263 @@
+"""Pruebas unitarias para parser HTML, reglas de negocio y persistencia SQLite."""
+
+from __future__ import annotations
+
+import json
+import tempfile
+import unittest
+from datetime import datetime
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+from PIL import Image
+
+from src.core.config import Settings, normalize_wa_phone
+from src.infrastructure.control_anulados import ControlAnuladosClient, parse_insert_result, parse_listar_codigo, parse_search_response
+from src.infrastructure.db_backend import DirectAnuladosDBClient
+from src.core.models import ExtractedBatch, ExtractedTicket, LookupResult, ProcessOutcome
+from src.business.processor import AnnulmentProcessor, format_alert_message, format_whatsapp_reply
+from src.business.puntos_venta import PuntosVentaCatalog, format_observacion
+from src.business.rules import validate_ticket_for_annulment
+from src.infrastructure.storage import AuditStorage
+from src.extraction.vision import extract_with_gemini, infer_motivo_nota_from_text
+from src.transport.whatsapp_bot import QueuedPhoto
+
+SAMPLE_OPEN_SEARCH_HTML = """
+<div class="ca-card">
+  <div class="ca-card__head"><h2>Formulario encontrado</h2></div>
+  <div class="ca-table-wrap">
+    <table id="example" class="ca-table">
+      <tbody>
+        <tr>
+          <td>30/11/2026</td>
+          <td>10:15:00</td>
+          <td>G1M0005454999</td>
+          <td>MYS0027079999</td>
+          <td>ASTLU</td>
+          <td>30/11/2026</td>
+          <td>22:00:00</td>
+          <td>8000</td>
+          <td>600</td>
+          <td>1243138673</td>
+          <td>MARY LUZ ARIAS SANDOVAL</td>
+          <td>10:15:05</td>
+          <td>
+            <a href="#" class="btn btn-primary" data-toggle="modal" data-target="#editUsu"
+               data-codigo_loteria="99"
+               data-dia_cierre="1"
+               data-codigo_tipojuego="2"
+               data-product_codigo="55"
+               data-es_exento_minimo="0"
+               data-firma_reglas="abc123firma"
+               data-fecha="30/11/2026"
+               data-hora="10:15:00"
+               data-zona="39627"
+               data-serie="G1M0005454999"
+               data-consecutivo="MYS0027079999"
+               data-loteria="ASTLU"
+               data-nombre_loteria="ASTRO LUNA"
+               data-fecha_sorteo="30/11/2026"
+               data-hora_final="22:00:00"
+               data-valor="8000"
+               data-utilidad_c="600"
+               data-documento_c="1243138673"
+               data-nombre_c="MARY LUZ ARIAS SANDOVAL"
+               data-hora_consulta="10:15:05"
+               data-login="CP1085320659"
+               data-estado="PENDIENTE"
+               data-creador_r="ANTONY HUBEIMAR CHAVEZ LOPEZ"
+               data-estado_entrega="P">Registrar</a>
+          </td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+<form action="insert-central.php" method="POST">
+  <input type="hidden" name="firma_reglas">
+  <input type="text" name="estado" value="PENDIENTE">
+  <input type="text" name="estado_entrega" value="P">
+</form>
+"""
+
+SAMPLE_CLOSED_HTML = """
+<div class="ca-card">
+  <div class="ca-alert ca-alert-danger" role="alert">
+    <span>NO ES POSIBLE REALIZAR LA ANULACIÓN. La fecha y hora límite de cierre de esta lotería fue el lunes 30/11/2026 a las 10:45 a. m..</span>
+  </div>
+  <table id="example">
+    <tbody>
+      <tr>
+        <td>30/11/2026</td><td>11:09:22</td><td>G1M0005454690</td><td>MYS0027071362</td>
+        <td>DORMA</td><td>30/11/2026</td><td>10:45:00</td><td>2380</td><td>160</td>
+        <td>1243138673</td><td>MARY LUZ ARIAS SANDOVAL</td><td>11:09:22</td>
+        <td><span class="ca-badge ca-badge--off">CERRADA</span></td>
+      </tr>
+    </tbody>
+  </table>
+</div>
+"""
+
+SAMPLE_ANNULLED_HTML = """
+<div class="ca-alert ca-alert-info">
+  <span>Este formulario (G1S0004995795) ya se encuentra registrado como anulado con codigo #27947 (MAL IMPRESO · Estado: PENDIENTE).</span>
+</div>
+<div class="ca-card">
+  <table id="example">
+    <tbody>
+      <tr>
+        <td>30/11/2026</td><td>11:09:22</td><td>G1S0004995795</td><td>G1S0004995795</td>
+        <td>BALOT</td><td>30/11/2026</td><td>23:00:00</td><td>9000</td><td>0</td>
+        <td>1006689840</td><td>LUZ MERY GARZON SANCHEZ</td><td>11:09:22</td>
+        <td><span class="ca-badge ca-badge--warn">YA REGISTRADO</span></td>
+      </tr>
+    </tbody>
+  </table>
+</div>
+"""
+
+SAMPLE_INSERT_SUCCESS_HTML = """
+<div class="ca-resultado-wrap">
+  <div class="ca-card ca-resultado ca-resultado--exito">
+    <h2 class="ca-resultado__titulo">Anulacion registrada · Serie G1M0005115687</h2>
+    <p class="ca-resultado__subtitulo">Formulario enviado correctamente a MULTIRED (Yumbo).</p>
+  </div>
+</div>
+"""
+
+SAMPLE_INSERT_ERROR_HTML = """
+<div class="ca-resultado-wrap">
+  <div class="ca-card ca-resultado ca-resultado--error">
+    <h2 class="ca-resultado__titulo">Cierre de loteria superado</h2>
+    <p class="ca-resultado__subtitulo">NO ES POSIBLE REALIZAR LA ANULACIÓN.</p>
+  </div>
+</div>
+"""
+
+SAMPLE_NOT_FOUND_HTML = """
+<div class="ca-card">
+  <div class="ca-empty"><p>Sin resultados para la serie y numero indicados.</p></div>
+</div>
+"""
+
+SAMPLE_LISTAR_HTML = """
+<table id="tabla" class="ca-table">
+  <tbody>
+    <tr>
+      <td>27947</td><td>30/11/2026</td><td>10:20:39</td><td>G1S0004995795</td><td>G1S0004995795</td>
+    </tr>
+  </tbody>
+</table>
+"""
+
+
+def _open_lookup(valor: float = 8000.0, exento: str = "0") -> LookupResult:
+    return LookupResult(
+        found=True,
+        can_annul=True,
+        zona="39627",
+        serie="G1M",
+        numero="0005454999",
+        fecha="30/11/2026",
+        hora="10:15:00",
+        serie_completa="G1M0005454999",
+        consecutivo="MYS0027079999",
+        loteria="ASTLU",
+        fecha_sorteo="30/11/2026",
+        hora_final="22:00:00",
+        valor=valor,
+        utilidad=600.0,
+        documento="1243138673",
+        vendedor="MARY LUZ ARIAS SANDOVAL",
+        hora_consulta="10:15:05",
+        modal_fields={
+            "es_exento_minimo": exento,
+            "firma_reglas": "abc123firma",
+            "zona": "39627",
+            "serie": "G1M0005454999",
+            "estado_entrega": "P",
+        },
+    )
+
+
+class ParserTests(unittest.TestCase):
+    def test_parse_open_search_and_payload(self) -> None:
+        res = parse_search_response(SAMPLE_OPEN_SEARCH_HTML, zona="39627", serie="G1M", numero="0005454999")
+        self.assertTrue(res.found)
+        self.assertTrue(res.can_annul)
+        self.assertFalse(res.closed)
+        self.assertFalse(res.already_annulled)
+        self.assertEqual(res.valor, 8000.0)
+        self.assertEqual(res.modal_fields["firma_reglas"], "abc123firma")
+
+        payload = ControlAnuladosClient.build_insert_payload(
+            res, motivo="NO IMPRESO", nota="No imprimio la serie", observaciones="NO SALIO"
+        )
+        self.assertEqual(payload["estado_entrega"], "N")
+        self.assertEqual(payload["motivo"], "NO IMPRESO")
+
+    def test_parse_closed_annulled_notfound_and_listar(self) -> None:
+        closed = parse_search_response(SAMPLE_CLOSED_HTML, "39627", "G1M", "0005454690")
+        self.assertTrue(closed.found)
+        self.assertTrue(closed.closed)
+        self.assertFalse(closed.can_annul)
+
+        annulled = parse_search_response(SAMPLE_ANNULLED_HTML, "39628", "G1S", "0004995795")
+        self.assertTrue(annulled.found)
+        self.assertTrue(annulled.already_annulled)
+        self.assertFalse(annulled.can_annul)
+        self.assertEqual(annulled.existing_codigo, "27947")
+
+        nf = parse_search_response(SAMPLE_NOT_FOUND_HTML, "39628", "G1S", "0000000001")
+        self.assertFalse(nf.found)
+        self.assertTrue(nf.not_found)
+
+        codigo = parse_listar_codigo(SAMPLE_LISTAR_HTML, "G1S0004995795")
+        self.assertEqual(codigo, "27947")
+
+        ok_flag, title, sub = parse_insert_result(SAMPLE_INSERT_SUCCESS_HTML)
+        self.assertTrue(ok_flag)
+        self.assertIn("G1M0005115687", title)
+        self.assertIn("MULTIRED", sub)
+
+        err_flag, err_title, err_sub = parse_insert_result(SAMPLE_INSERT_ERROR_HTML)
+        self.assertFalse(err_flag)
+        self.assertIn("Cierre", err_title)
+        self.assertIn("NO ES POSIBLE", err_sub)
+
+
+class RulesTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.before_close = datetime(2026, 11, 30, 12, 0, 0)
+
+    def test_bien_impreso_requires_6000_unless_exempt(self) -> None:
+        extracted_low = ExtractedTicket(
+            serie="G1M",
+            numero="0005454999",
+            motivo="BIEN IMPRESO",
+            nota="Error en la loteria",
+            valor_foto=2400,
+            confianza=0.95,
+        )
+        res_low = validate_ticket_for_annulment(extracted_low, _open_lookup(valor=2400.0, exento="0"), now=self.before_close)
+        self.assertFalse(res_low.ok)
+        self.assertEqual(res_low.status_on_fail, "RECHAZADO")
+        self.assertIn("6.000", res_low.reason)
+
+        extracted_ok = extracted_low.model_copy(update={"valor_foto": 6000})
+        res_ok = validate_ticket_for_annulment(extracted_ok, _open_lookup(valor=6000.0, exento="0"), now=self.before_close)
+        self.assertTrue(res_ok.ok)
+
+        res_exempt = validate_ticket_for_annulment(extracted_low, _open_lookup(valor=2400.0, exento="1"), now=self.before_close)
+        self.assertTrue(res_exempt.ok)
+
+    def test_strict_price_validation_and_tolerance(self) -> None:
+        extracted = ExtractedTicket(
+            serie="G1M",
+            numero="0005454999",
+            motivo="MAL IMPRESO",
+            nota="Impresion incompleta (termino de rollo)",
+            valor_foto=2380,
+            cedula_foto="1243138673",
+            confianza=0.92,
+        )
+        res_exact = validate_ticket_for_annulment(extracted, _open_lookup(valor=2380.0), now=self.before_close)
+        self.assertTrue(res_exact.ok)
+
+        extracted_diff = extracted.model_copy(update={"valor_foto": 2400})
+        res_strict = validate_ticket_for_annulment(extracted_diff, _open_lookup(valor=2380.0), now=self.before_close)
+        self.assertFalse(res_strict.ok)
+        self.assertEqual(res_strict.status_on_fail, "REVISION_MANUAL")
+        self.assertIn("$2.400", res_strict.reason)
+        self.assertIn("no coincide. Por favor verifique y vuelva a enviarlo.", res_strict.reason)
+        self.assertNotIn("2.380", res_strict.reason)
+
+        res_tol = validate_ticket_for_annulment(
+            extracted_diff,
+            _open_lookup(valor=2380.0),
+            price_tolerance_cop=20.0,
+            now=self.before_close,
+        )
+        self.assertTrue(res_tol.ok)
+
+        extracted_missing = extracted.model_copy(update={"valor_foto": None})
+        res_missing = validate_ticket_for_annulment(
+            extracted_missing,
+            _open_lookup(valor=2380.0),
+            require_price_match=True,
+            now=self.before_close,
+        )
+        self.assertFalse(res_missing.ok)
+        self.assertEqual(res_missing.status_on_fail, "REVISION_MANUAL")
+        self.assertNotIn("2.380", res_missing.reason)
+
+    def test_series_must_match_zone_and_full_series(self) -> None:
+        extracted_g1s = ExtractedTicket(
+            serie="G1S",
+            numero="0005454999",
+            motivo="MAL IMPRESO",
+            nota="Impresion incompleta (termino de rollo)",
+            valor_foto=8000,
+            confianza=0.95,
+        )
+        res_wrong_zone = validate_ticket_for_annulment(
+            extracted_g1s,
+            _open_lookup(valor=8000.0),
+            zona="39627",
+            now=self.before_close,
+        )
+        self.assertFalse(res_wrong_zone.ok)
+        self.assertEqual(res_wrong_zone.status_on_fail, "RECHAZADO")
+        self.assertIn("SERVIRED", res_wrong_zone.reason)
+
+        extracted_g1m = extracted_g1s.model_copy(update={"serie": "G1M"})
+        bad_lookup = _open_lookup(valor=8000.0).model_copy(update={"serie_completa": "G1M0005454000"})
+        res_series_mismatch = validate_ticket_for_annulment(
+            extracted_g1m,
+            bad_lookup,
+            zona="39627",
+            now=self.before_close,
+        )
+        self.assertFalse(res_series_mismatch.ok)
+        self.assertEqual(res_series_mismatch.status_on_fail, "REVISION_MANUAL")
+
+    def test_promocional_only_for_exempt(self) -> None:
+        extracted = ExtractedTicket(
+            serie="G1M",
+            numero="0005454999",
+            motivo="PROMOCIONAL",
+            nota="Otros",
+            valor_foto=2000,
+            confianza=0.95,
+        )
+        res_no = validate_ticket_for_annulment(extracted, _open_lookup(valor=2000.0, exento="0"), now=self.before_close)
+        self.assertFalse(res_no.ok)
+        self.assertEqual(res_no.status_on_fail, "RECHAZADO")
+
+        res_yes = validate_ticket_for_annulment(extracted, _open_lookup(valor=2000.0, exento="1"), now=self.before_close)
+        self.assertTrue(res_yes.ok)
+
+    def test_cross_check_mismatch_flags_manual_review(self) -> None:
+        extracted = ExtractedTicket(
+            serie="G1M",
+            numero="0005454999",
+            motivo="MAL IMPRESO",
+            nota="Impresion incompleta (termino de rollo)",
+            valor_foto=2380,
+            cedula_foto="9999999999",
+            confianza=0.92,
+        )
+        res = validate_ticket_for_annulment(extracted, _open_lookup(valor=2380.0), now=self.before_close)
+        self.assertFalse(res.ok)
+        self.assertEqual(res.status_on_fail, "REVISION_MANUAL")
+
+    def test_expired_cutoff_rejected(self) -> None:
+        extracted = ExtractedTicket(
+            serie="G1M",
+            numero="0005454999",
+            motivo="MAL IMPRESO",
+            nota="Impresion incompleta (termino de rollo)",
+            valor_foto=2380,
+            confianza=0.95,
+        )
+        after_close = datetime(2026, 11, 30, 22, 5, 0)
+        res = validate_ticket_for_annulment(extracted, _open_lookup(valor=2380.0), now=after_close)
+        self.assertFalse(res.ok)
+        self.assertEqual(res.status_on_fail, "RECHAZADO")
+
+
+class StorageAndHeuristicsTests(unittest.TestCase):
+    def test_storage_deduplication(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db = AuditStorage(Path(tmp) / "test.db")
+            db.save_solicitud(
+                wa_message_id="msg-1",
+                grupo="ANULADOS MULTIRED",
+                zona="39627",
+                remitente="Ana",
+                foto_path="",
+                texto_mensaje="se acabo el rollo",
+                serie="G1M",
+                numero="0005454690",
+                motivo="MAL IMPRESO",
+                nota="Impresion incompleta (termino de rollo)",
+                observaciones="SE ACABO EL ROLLO",
+                valor=2380.0,
+                estado="DRY_RUN",
+                codigo_generado=None,
+                detalle="ok",
+            )
+            self.assertTrue(db.is_message_processed("msg-1"))
+            self.assertIsNone(db.get_annulled_code("39627", "G1M", "0005454690"))
+
+            db.save_solicitud(
+                wa_message_id="msg-2",
+                grupo="ANULADOS MULTIRED",
+                zona="39627",
+                remitente="Ana",
+                foto_path="",
+                texto_mensaje="se acabo el rollo",
+                serie="G1M",
+                numero="0005454690",
+                motivo="MAL IMPRESO",
+                nota="Impresion incompleta (termino de rollo)",
+                observaciones="SE ACABO EL ROLLO",
+                valor=2380.0,
+                estado="ANULADO",
+                codigo_generado="31700",
+                detalle="ok",
+            )
+            self.assertEqual(db.get_annulled_code("39627", "G1M", "0005454690"), "31700")
+
+    def test_heuristics(self) -> None:
+        self.assertEqual(
+            infer_motivo_nota_from_text("Se acabo el rollo"),
+            ("MAL IMPRESO", "Impresion incompleta (termino de rollo)"),
+        )
+        self.assertEqual(
+            infer_motivo_nota_from_text("Bien impreso pero se equivocaron de loteria"),
+            ("BIEN IMPRESO", "Error en la loteria"),
+        )
+
+
+class VisionFailoverTests(unittest.TestCase):
+    def test_gemini_503_fails_over_to_backup_model(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            img_path = Path(tmp) / "sample.jpg"
+            Image.new("RGB", (64, 64), color=(255, 255, 255)).save(img_path)
+
+            resp_503 = MagicMock(status_code=503, text='{"error":{"code":"service_unavailable"}}')
+            resp_200 = MagicMock(status_code=200)
+            resp_200.json.return_value = {
+                "output_text": json.dumps(
+                    {
+                        "es_anulacion": True,
+                        "explicacion": "Leido correctamente",
+                        "formularios": [
+                            {
+                                "serie": "G1M",
+                                "numero": "0005454690",
+                                "motivo": "MAL IMPRESO",
+                                "nota": "Impresion incompleta (termino de rollo)",
+                                "observaciones": "SE ACABO EL ROLLO",
+                                "valor_foto": 2400,
+                                "cedula_foto": "1243138673",
+                                "loteria_foto": "DORMA",
+                                "confianza": 0.96,
+                            }
+                        ],
+                    }
+                )
+            }
+
+            with patch("src.extraction.vision.time.sleep") as mock_sleep, patch(
+                "src.extraction.vision.requests.post", side_effect=[resp_503, resp_503, resp_200]
+            ) as mock_post:
+                extracted = extract_with_gemini(img_path, "se acabo el rollo", api_key="test-key", model="gemini-4-hydrogen")
+
+            self.assertEqual(extracted.motor, "gemini:gemini-3.5-flash-lite")
+            self.assertEqual(extracted.serie, "G1M")
+            self.assertEqual(extracted.numero, "0005454690")
+            self.assertEqual(mock_post.call_count, 3)
+            self.assertEqual(mock_sleep.call_count, 1)
+
+
+class NonAnnulmentIgnoreTests(unittest.TestCase):
+    def test_ignores_lottery_devolucion_text_without_reply(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            settings = Settings.load(Path(tmp))
+            client = MagicMock()
+            storage = AuditStorage(Path(tmp) / "test.db")
+            proc = AnnulmentProcessor(settings=settings, client=client, storage=storage)
+
+            outcome = proc.process_request(
+                zona="39628",
+                grupo="ANULADOS JAMUNDÍ",
+                remitente="Yurvis",
+                texto_mensaje="Devolución de loterías cc 700561407 Yurvis López cundinamarca sorteo 4831\n3950-312-2 fracciones",
+                foto_path=Path(tmp) / "fake.jpg",
+                wa_message_id="msg-dev-1",
+            )
+            self.assertEqual(outcome.estado, "IGNORADO")
+            self.assertEqual(outcome.reply_text, "")
+            client.buscar_formulario.assert_not_called()
+
+    def test_ignores_when_vision_marks_es_anulacion_false(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            settings = Settings.load(Path(tmp))
+            client = MagicMock()
+            storage = AuditStorage(Path(tmp) / "test.db")
+            proc = AnnulmentProcessor(settings=settings, client=client, storage=storage)
+
+            outcome = proc.process_request(
+                zona="39628",
+                grupo="ANULADOS JAMUNDÍ",
+                remitente="Yurvis",
+                texto_mensaje="Foto cualquiera",
+                override_extraction=ExtractedTicket(es_anulacion=False, explicacion="No es colilla de anulación"),
+                wa_message_id="msg-dev-2",
+            )
+            self.assertEqual(outcome.estado, "IGNORADO")
+            self.assertEqual(outcome.reply_text, "")
+            client.buscar_formulario.assert_not_called()
+
+
+class MultiTicketBatchTests(unittest.TestCase):
+    def test_process_message_handles_two_tickets_in_one_photo(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            settings = Settings.load(Path(tmp))
+            client = MagicMock()
+            client.buscar_formulario.side_effect = [
+                LookupResult(
+                    found=True,
+                    can_annul=True,
+                    zona="39628",
+                    serie="G1S",
+                    numero="0004957196",
+                    serie_completa="G1S0004957196",
+                    fecha_sorteo="30/11/2026",
+                    hora_final="23:00:00",
+                    valor=5000.0,
+                    documento="1002987941",
+                    modal_fields={"es_exento_minimo": "0", "firma_reglas": "sig1"},
+                ),
+                LookupResult(
+                    found=True,
+                    can_annul=True,
+                    zona="39628",
+                    serie="G1S",
+                    numero="0004957197",
+                    serie_completa="G1S0004957197",
+                    fecha_sorteo="30/11/2026",
+                    hora_final="23:00:00",
+                    valor=5000.0,
+                    documento="1002987941",
+                    modal_fields={"es_exento_minimo": "0", "firma_reglas": "sig2"},
+                ),
+            ]
+            client.registrar_anulacion.return_value = (True, None, {"mock": "1"}, "OK")
+            storage = AuditStorage(Path(tmp) / "test.db")
+            proc = AnnulmentProcessor(settings=settings, client=client, storage=storage)
+
+            batch = ExtractedBatch(
+                es_anulacion=True,
+                explicacion="Dos formularios no impresos",
+                formularios=[
+                    ExtractedTicket(
+                        serie="G1S",
+                        numero="0004957196",
+                        motivo="NO IMPRESO",
+                        nota="No imprimio la serie",
+                        valor_foto=5000,
+                        cedula_foto="1002987941",
+                        confianza=0.95,
+                    ),
+                    ExtractedTicket(
+                        serie="G1S",
+                        numero="0004957197",
+                        motivo="NO IMPRESO",
+                        nota="No imprimio la serie",
+                        valor_foto=5000,
+                        cedula_foto="1002987941",
+                        confianza=0.95,
+                    ),
+                ],
+            )
+            with patch("src.business.processor.extract_tickets_batch", return_value=batch):
+                outcomes, reply = proc.process_message(
+                    zona="39628",
+                    grupo="ANULADOS JAMUNDÍ",
+                    remitente="María",
+                    texto_mensaje="",
+                    foto_path=Path(tmp) / "dual.jpg",
+                    wa_message_id="dual-msg-1",
+                )
+
+            self.assertEqual(len(outcomes), 2)
+            self.assertIn("(1/2)", reply)
+            self.assertIn("(2/2)", reply)
+            self.assertIn("G1S0004957196", reply)
+            self.assertIn("G1S0004957197", reply)
+            self.assertTrue(storage.is_message_processed("dual-msg-1"))
+
+
+class PuntosVentaCatalogTests(unittest.TestCase):
+    def test_load_csv_and_match_by_zone(self) -> None:
+        csv_path = Path(__file__).resolve().parent.parent / "catalogos" / "puntos_venta.csv"
+        catalog = PuntosVentaCatalog.from_csv(csv_path)
+        self.assertGreaterEqual(len(catalog.items), 200)
+        zonas = {pv.zona for pv in catalog.items}
+        self.assertIn("39627", zonas)
+        self.assertIn("39628", zonas)
+
+        m_portal = catalog.match("Portal Jamundí 2", zona="39628")
+        self.assertIsNotNone(m_portal)
+        self.assertEqual(m_portal.nombre_pdv, "PORTAL DE JAMUNDI 2")
+        self.assertEqual(m_portal.codigo_pdv, "39687")
+
+        m_carbonero = catalog.match("Carbonero", zona="39628")
+        self.assertIsNotNone(m_carbonero)
+        self.assertEqual(m_carbonero.nombre_pdv, "CARBONERO NUEVO")
+        self.assertEqual(m_carbonero.codigo_pdv, "44027")
+
+        m_pto27 = catalog.match("pto27", zona="39627")
+        self.assertIsNotNone(m_pto27)
+        self.assertEqual(m_pto27.nombre_pdv, "P27 URIBE2")
+        self.assertEqual(m_pto27.codigo_pdv, "39806")
+
+        m_terranova = catalog.match("Terranova 3", zona="39628")
+        self.assertIsNotNone(m_terranova)
+        self.assertEqual(m_terranova.nombre_pdv, "TERRANOVA 3")
+        self.assertEqual(m_terranova.codigo_pdv, "39737")
+
+        m_p15 = catalog.match("Punto 15", zona="39627")
+        self.assertIsNotNone(m_p15)
+        self.assertEqual(m_p15.nombre_pdv, "PUNTO 15")
+        self.assertEqual(m_p15.codigo_pdv, "39641")
+
+        by_code = catalog.get_by_codigo("39687", zona="39628")
+        self.assertIsNotNone(by_code)
+        self.assertEqual(by_code.nombre_pdv, "PORTAL DE JAMUNDI 2")
+
+        # No inventar sucursal cuando no existe el número o hay empate entre sedes
+        self.assertIsNone(catalog.match("Punto 88", zona="39627"))
+        self.assertIsNone(catalog.match("Portal Jamundi", zona="39628"))
+
+        # Format observacion
+        self.assertEqual(
+            format_observacion("ERROR EN EL VALOR", "Portal Jamundi 2", m_portal),
+            "PORTAL DE JAMUNDI 2 - ERROR EN EL VALOR",
+        )
+        self.assertEqual(
+            format_observacion("TERMINO ROLLO", "Punto 88", None),
+            "PUNTO 88 - TERMINO ROLLO",
+        )
+        self.assertEqual(
+            format_observacion("PORTAL DE JAMUNDI 2 - ERROR", "Portal Jamundi 2", m_portal),
+            "PORTAL DE JAMUNDI 2 - ERROR",
+        )
+
+    def test_processor_injects_canonical_pdv_into_observaciones(self) -> None:
+        csv_path = Path(__file__).resolve().parent.parent / "catalogos" / "puntos_venta.csv"
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            settings = Settings.load(tmp_path)
+            object.__setattr__(settings, "puntos_venta_path", csv_path)
+            object.__setattr__(settings, "dry_run", False)
+
+            client = MagicMock()
+            client.buscar_formulario.return_value = LookupResult(
+                found=True,
+                can_annul=True,
+                zona="39628",
+                serie="G1S",
+                numero="0004970886",
+                serie_completa="G1S0004970886",
+                fecha_sorteo="31/12/2099",
+                hora_final="23:00:00",
+                valor=20000.0,
+                documento="1079180855",
+                modal_fields={"es_exento_minimo": "0", "firma_reglas": "sig1"},
+            )
+            client.registrar_anulacion.return_value = (True, "27958", {"mock": "1"}, "OK")
+            storage = AuditStorage(tmp_path / "test.db")
+            proc = AnnulmentProcessor(settings=settings, client=client, storage=storage)
+
+            outcome = proc.process_request(
+                zona="39628",
+                grupo="ANULADOS JAMUNDÍ",
+                remitente="Kerly",
+                texto_mensaje="Hola buenas tardes me colaboras por favor",
+                override_extraction=ExtractedTicket(
+                    es_anulacion=True,
+                    serie="G1S",
+                    numero="0004970886",
+                    motivo="BIEN IMPRESO",
+                    nota="Error en el valor del formulario",
+                    observaciones="ERROR EN EL VALOR",
+                    valor_foto=20000,
+                    cedula_foto="1079180855",
+                    punto_venta_foto="Portal Jamundi 2",
+                    confianza=0.95,
+                ),
+                wa_message_id="pdv-msg-1",
+            )
+            self.assertEqual(outcome.estado, "ANULADO")
+            self.assertEqual(outcome.observaciones, "PORTAL DE JAMUNDI 2 - ERROR EN EL VALOR")
+            client.registrar_anulacion.assert_called_once()
+            self.assertEqual(
+                client.registrar_anulacion.call_args.kwargs["observaciones"],
+                "PORTAL DE JAMUNDI 2 - ERROR EN EL VALOR",
+            )
+            self.assertIn("PORTAL DE JAMUNDI 2 - ERROR EN EL VALOR", outcome.reply_text)
+
+    def test_processor_prioritizes_ubcneg_trtrio_codigo_over_handwritten(self) -> None:
+        csv_path = Path(__file__).resolve().parent.parent / "catalogos" / "puntos_venta.csv"
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            settings = Settings.load(tmp_path)
+            object.__setattr__(settings, "puntos_venta_path", csv_path)
+            object.__setattr__(settings, "dry_run", False)
+
+            client = MagicMock()
+            client.buscar_formulario.return_value = LookupResult(
+                found=True,
+                can_annul=True,
+                zona="39628",
+                serie="G1S",
+                numero="0004957196",
+                serie_completa="G1S0004957196",
+                fecha_sorteo="31/12/2099",
+                hora_final="23:00:00",
+                valor=5000.0,
+                documento="1002987941",
+                modal_fields={
+                    "es_exento_minimo": "0",
+                    "firma_reglas": "sig1",
+                    "ubcneg_trtrio_codigo": "44027",
+                },
+            )
+            client.registrar_anulacion.return_value = (True, "27956", {"mock": "1"}, "OK")
+            storage = AuditStorage(tmp_path / "test.db")
+            proc = AnnulmentProcessor(settings=settings, client=client, storage=storage)
+
+            outcome = proc.process_request(
+                zona="39628",
+                grupo="ANULADOS JAMUNDÍ",
+                remitente="María",
+                texto_mensaje="",
+                override_extraction=ExtractedTicket(
+                    es_anulacion=True,
+                    serie="G1S",
+                    numero="0004957196",
+                    motivo="NO IMPRESO",
+                    nota="No imprimio la serie",
+                    observaciones="NO IMPRIMIO",
+                    valor_foto=5000,
+                    cedula_foto="1002987941",
+                    punto_venta_foto=None,
+                    confianza=0.95,
+                ),
+                wa_message_id="pdv-code-msg-1",
+            )
+            self.assertEqual(outcome.estado, "ANULADO")
+            self.assertEqual(outcome.observaciones, "CARBONERO NUEVO - NO IMPRIMIO")
+            self.assertEqual(
+                client.registrar_anulacion.call_args.kwargs["observaciones"],
+                "CARBONERO NUEVO - NO IMPRIMIO",
+            )
+
+
+class DirectDBBackendTests(unittest.TestCase):
+    @staticmethod
+    def _make_client() -> DirectAnuladosDBClient:
+        return DirectAnuladosDBClient(
+            oracle_host="10.0.0.1",
+            oracle_port=1521,
+            oracle_sid="BDMM028",
+            oracle_user="ora_user",
+            oracle_pass="ora_pass",
+            mysql_host="10.0.0.2",
+            mysql_port=3306,
+            mysql_db="GAMBLE",
+            mysql_user="my_user",
+            mysql_pass="my_pass",
+            bot_user_label="BOT_ANULADOS",
+        )
+
+    def test_buscar_formulario_reads_ubcneg_and_checks_mysql_duplicate(self) -> None:
+        client = self._make_client()
+
+        ora_cur = MagicMock()
+        ora_cur.fetchone.return_value = (
+            "30/11/2026",
+            "16:00:00",
+            "G1S0004957196",
+            "MYS0063812257",
+            "TOLIM",
+            "23:00:00",
+            5000,
+            0,
+            "1002987941",
+            "MARIA DE CAÑAS",
+            "16:00:01",
+            "30/11/2099",
+            "11",
+            "TOLIMA",
+            "2",
+            "1",
+            "3",
+            0,
+            44027,
+        )
+        ora_conn = MagicMock()
+        ora_conn.__enter__.return_value = ora_conn
+        ora_conn.cursor.return_value.__enter__.return_value = ora_cur
+
+        my_cur = MagicMock()
+        my_cur.fetchone.return_value = None
+        my_conn = MagicMock()
+        my_conn.cursor.return_value.__enter__.return_value = my_cur
+
+        with patch.object(client, "_connect_oracle", return_value=ora_conn), patch.object(
+            client, "_connect_mysql", return_value=my_conn
+        ):
+            lookup = client.buscar_formulario("39628", "G1S", "4957196")
+
+        self.assertTrue(lookup.found)
+        self.assertTrue(lookup.can_annul)
+        self.assertEqual(lookup.modal_fields["ubcneg_trtrio_codigo"], "44027")
+        self.assertEqual(lookup.valor, 5000.0)
+        self.assertIn("ANULADOS_NEW_JAMUNDI", my_cur.execute.call_args.args[0])
+
+    def test_registrar_anulacion_inserts_main_and_history_with_bot_stamp(self) -> None:
+        client = self._make_client()
+        lookup_jam = _open_lookup(valor=5000.0).model_copy(
+            update={
+                "zona": "39628",
+                "serie": "G1S",
+                "numero": "0004957196",
+                "serie_completa": "G1S0004957196",
+                "fecha_sorteo": "30/11/2099",
+                "modal_fields": {"zona": "39628", "serie": "G1S0004957196", "ubcneg_trtrio_codigo": "44027"},
+            }
+        )
+
+        # Caso 1: NO IMPRESO en SERVIRED (39628) -> ANULADOS_NEW_JAMUNDI + HIST_ANULADOS_NEW_JAMUNDI
+        my_cur = MagicMock()
+        my_cur.fetchone.return_value = None
+        my_cur.lastrowid = 27960
+        my_conn = MagicMock()
+        my_conn.cursor.return_value.__enter__.return_value = my_cur
+
+        with patch.object(client, "_connect_mysql", return_value=my_conn):
+            ok, codigo, payload, msg = client.registrar_anulacion(
+                lookup_jam,
+                motivo="NO IMPRESO",
+                nota="No imprimio la serie",
+                observaciones="CARBONERO NUEVO - NO IMPRIMIO",
+                dry_run=False,
+            )
+
+        self.assertTrue(ok)
+        self.assertEqual(codigo, "27960")
+        self.assertIn("BOT_ANULADOS", msg)
+        self.assertEqual(payload["estado"], "PENDIENTE")
+        self.assertEqual(payload["estado_entrega"], "N")
+        self.assertEqual(payload["login"], "BOT_ANULADOS")
+        self.assertEqual(payload["creador_r"], "BOT_ANULADOS")
+
+        calls = my_cur.execute.call_args_list
+        self.assertEqual(len(calls), 3)
+        self.assertIn("INSERT INTO `ANULADOS_NEW_JAMUNDI`", calls[1].args[0])
+        self.assertIn("BOT_ANULADOS", calls[1].args[1])
+        self.assertIn("INSERT INTO `HIST_ANULADOS_NEW_JAMUNDI`", calls[2].args[0])
+        self.assertEqual(calls[2].args[1][0], 27960)
+        self.assertEqual(calls[2].args[1][10], "BOT_ANULADOS")
+        my_conn.commit.assert_called_once()
+
+        # Caso 2: BIEN IMPRESO en MULTIRED (39627) -> ANULADOS_NEW_YUMBO + HIST_ANULADOS_NEW_YUMBO
+        lookup_yumbo = _open_lookup(valor=8000.0).model_copy(
+            update={
+                "zona": "39627",
+                "fecha_sorteo": "30/11/2099",
+                "modal_fields": {"zona": "39627", "serie": "G1M0005454999", "ubcneg_trtrio_codigo": "39806"},
+            }
+        )
+        my_cur2 = MagicMock()
+        my_cur2.fetchone.return_value = None
+        my_cur2.lastrowid = 31801
+        my_conn2 = MagicMock()
+        my_conn2.cursor.return_value.__enter__.return_value = my_cur2
+
+        with patch.object(client, "_connect_mysql", return_value=my_conn2):
+            ok2, codigo2, payload2, _ = client.registrar_anulacion(
+                lookup_yumbo,
+                motivo="BIEN IMPRESO",
+                nota="Error en la loteria",
+                observaciones="P27 URIBE2 - ERROR LOTERIA",
+                dry_run=False,
+            )
+
+        self.assertTrue(ok2)
+        self.assertEqual(codigo2, "31801")
+        self.assertEqual(payload2["estado"], "")
+        self.assertEqual(payload2["estado_entrega"], "P")
+        calls2 = my_cur2.execute.call_args_list
+        self.assertIn("INSERT INTO `ANULADOS_NEW_YUMBO`", calls2[1].args[0])
+        self.assertIn("INSERT INTO `HIST_ANULADOS_NEW_YUMBO`", calls2[2].args[0])
+        self.assertEqual(calls2[2].args[1][9], "REGISTRADO_BOT")
+        my_conn2.commit.assert_called_once()
+
+    def test_cross_zone_ubcneg_rejected_by_processor(self) -> None:
+        csv_path = Path(__file__).resolve().parent.parent / "catalogos" / "puntos_venta.csv"
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            settings = Settings.load(tmp_path)
+            object.__setattr__(settings, "puntos_venta_path", csv_path)
+            object.__setattr__(settings, "dry_run", False)
+
+            client = MagicMock()
+            # 39806 pertenece a 39627 (MULTIRED), pero se solicita en zona 39628 (SERVIRED)
+            client.buscar_formulario.return_value = LookupResult(
+                found=True,
+                can_annul=True,
+                zona="39628",
+                serie="100",
+                numero="0004957196",
+                serie_completa="1000004957196",
+                fecha_sorteo="30/11/2099",
+                hora_final="23:00:00",
+                valor=5000.0,
+                documento="1002987941",
+                modal_fields={"es_exento_minimo": "0", "ubcneg_trtrio_codigo": "39806"},
+            )
+            storage = AuditStorage(tmp_path / "test.db")
+            proc = AnnulmentProcessor(settings=settings, client=client, storage=storage)
+
+            outcome = proc.process_request(
+                zona="39628",
+                grupo="ANULADOS JAMUNDÍ",
+                remitente="María",
+                texto_mensaje="",
+                override_extraction=ExtractedTicket(
+                    es_anulacion=True,
+                    serie="100",
+                    numero="0004957196",
+                    motivo="NO IMPRESO",
+                    nota="No imprimio la serie",
+                    observaciones="NO IMPRIMIO",
+                    valor_foto=5000,
+                    cedula_foto="1002987941",
+                    confianza=0.95,
+                ),
+                wa_message_id="pdv-mismatch-1",
+            )
+            self.assertEqual(outcome.estado, "RECHAZADO")
+            self.assertIn("39806", outcome.detalle)
+            self.assertIn("MULTIRED", outcome.detalle)
+            client.registrar_anulacion.assert_not_called()
+
+
+class AlertNotificationTests(unittest.TestCase):
+    def test_normalize_wa_phone_colombia(self) -> None:
+        self.assertEqual(normalize_wa_phone("324 2675789"), "573242675789")
+        self.assertEqual(normalize_wa_phone("+57 324-267-5789"), "573242675789")
+        self.assertEqual(normalize_wa_phone(""), "")
+        self.assertEqual(normalize_wa_phone("12345"), "")
+
+    def test_format_alert_message_only_for_failures(self) -> None:
+        ok_item = ProcessOutcome(
+            estado="ANULADO",
+            zona="39628",
+            empresa="SERVIRED",
+            serie="G1S",
+            numero="0004957196",
+            codigo_generado="27956",
+            detalle="OK",
+        )
+        ign_item = ProcessOutcome(estado="IGNORADO", zona="39628", empresa="SERVIRED", detalle="Sticker")
+        dup_item = ProcessOutcome(estado="DUPLICADO", zona="39628", empresa="SERVIRED", detalle="Ya anulado")
+        self.assertEqual(format_alert_message([ok_item, ign_item, dup_item], grupo="ANULADOS JAMUNDÍ", remitente="Ana"), "")
+
+        rej_item = ProcessOutcome(
+            estado="RECHAZADO",
+            zona="39628",
+            empresa="SERVIRED",
+            serie="G1S",
+            numero="0004970886",
+            valor=3000.0,
+            detalle="Para motivo BIEN IMPRESO el valor debe ser >= $6.000.",
+        )
+        rev_item = ProcessOutcome(
+            estado="REVISION_MANUAL",
+            zona="39628",
+            empresa="SERVIRED",
+            serie="G1S",
+            numero="0004970887",
+            detalle="Foto poco clara.",
+        )
+        err_item = ProcessOutcome(
+            estado="ERROR",
+            zona="39628",
+            empresa="SERVIRED",
+            detalle="Timeout consultando Oracle.",
+        )
+
+        single = format_alert_message([ok_item, rej_item], grupo="ANULADOS JAMUNDÍ", remitente="Kerly", texto_mensaje="Por favor")
+        self.assertIn("ALERTA", single)
+        self.assertIn("ANULADOS JAMUNDÍ", single)
+        self.assertIn("Kerly", single)
+        self.assertIn("G1S0004970886", single)
+        self.assertIn("$3.000", single)
+        self.assertIn("6.000", single)
+        self.assertNotIn("G1S0004957196", single)
+
+        multi = format_alert_message([rev_item, err_item], grupo="Anulados", remitente="Alba")
+        self.assertIn("*(1/2)*", multi)
+        self.assertIn("*(2/2)*", multi)
+        self.assertIn("REVISION_MANUAL", multi)
+        self.assertIn("ERROR", multi)
+
+    def test_price_mismatch_reply_hides_manual_review_and_system_price(self) -> None:
+        outcome = ProcessOutcome(
+            estado="REVISION_MANUAL",
+            zona="39627",
+            empresa="MULTIRED",
+            serie="G1M",
+            numero="0003166418",
+            valor=10000.0,
+            detalle="El precio leído en la foto ($5.000) no coincide. Por favor verifique y vuelva a enviarlo.",
+        )
+        reply = format_whatsapp_reply(outcome)
+        self.assertNotIn("REQUIERE REVISIÓN MANUAL", reply)
+        self.assertIn("PRECIO NO COINCIDE", reply)
+        self.assertIn("$5.000", reply)
+        self.assertIn("vuelva a enviarlo", reply)
+        self.assertNotIn("10.000", reply)
+
+        alert = format_alert_message([outcome], grupo="Anulados", remitente="Clarena")
+        self.assertIn("$10.000", alert)
+        self.assertIn("G1M0003166418", alert)
+
+        q = QueuedPhoto(
+            msg_id="m1",
+            group_name="Anulados",
+            zona="39627",
+            remitente="Ana",
+            caption="",
+            foto_path=Path("a.jpg"),
+        )
+        self.assertEqual(q.msg_id, "m1")
+
+    def test_already_annulled_is_silent_on_whatsapp_and_logged_only(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            settings = Settings.load(tmp_path)
+            object.__setattr__(settings, "dry_run", False)
+
+            client = MagicMock()
+            client.buscar_formulario.return_value = LookupResult(
+                found=True,
+                can_annul=False,
+                already_annulled=True,
+                existing_codigo="27956",
+                zona="39628",
+                serie="G1S",
+                numero="0004957196",
+                serie_completa="G1S0004957196",
+                fecha_sorteo="30/11/2099",
+                hora_final="23:00:00",
+                valor=5000.0,
+                documento="1002987941",
+            )
+            storage = AuditStorage(tmp_path / "test.db")
+            proc = AnnulmentProcessor(settings=settings, client=client, storage=storage)
+
+            outcome = proc.process_request(
+                zona="39628",
+                grupo="ANULADOS JAMUNDÍ",
+                remitente="María",
+                texto_mensaje="",
+                override_extraction=ExtractedTicket(
+                    es_anulacion=True,
+                    serie="G1S",
+                    numero="0004957196",
+                    motivo="NO IMPRESO",
+                    nota="No imprimio la serie",
+                    observaciones="NO IMPRIMIO",
+                    valor_foto=5000,
+                    cedula_foto="1002987941",
+                    confianza=0.95,
+                ),
+                wa_message_id="dup-db-1",
+            )
+            self.assertEqual(outcome.estado, "DUPLICADO")
+            self.assertEqual(outcome.codigo_generado, "27956")
+            self.assertEqual(outcome.reply_text, "")
+            self.assertEqual(format_alert_message([outcome], grupo="ANULADOS JAMUNDÍ", remitente="María"), "")
+            client.registrar_anulacion.assert_not_called()
+
+
+class BridgeWorkerTests(unittest.TestCase):
+    def test_handle_command_is_processed_true_and_false(self) -> None:
+        from src.transport.bridge_worker import handle_command
+
+        processor = MagicMock()
+        processor.storage.is_message_processed.side_effect = lambda mid: mid == "msg-ok"
+
+        res_true = handle_command({"id": 1, "cmd": "is_processed", "wa_message_id": "msg-ok"}, processor)
+        res_false = handle_command({"id": 2, "cmd": "is_processed", "wa_message_id": "msg-new"}, processor)
+
+        self.assertEqual(res_true, {"type": "is_processed", "id": 1, "processed": True})
+        self.assertEqual(res_false, {"type": "is_processed", "id": 2, "processed": False})
+
+    def test_handle_command_process_photo_returns_reply_alert_and_outcomes(self) -> None:
+        from src.transport.bridge_worker import handle_command
+
+        outcome = ProcessOutcome(
+            estado="REVISION_MANUAL",
+            zona="39628",
+            empresa="SERVIRED",
+            serie="G1S",
+            numero="0004970886",
+            valor=5000.0,
+            detalle="El precio leído en la foto ($5.000) no coincide con el precio. No se anula hasta verificar.",
+            reply_text="⚠️ *PRECIO NO COINCIDE*\n• Empresa: SERVIRED",
+        )
+        processor = MagicMock()
+        processor.process_message.return_value = ([outcome], outcome.reply_text)
+
+        res = handle_command(
+            {
+                "id": 7,
+                "cmd": "process_photo",
+                "zona": "39628",
+                "grupo": "ANULADOS JAMUNDÍ",
+                "remitente": "Luceny",
+                "texto_mensaje": "para anular",
+                "foto_path": "data/fotos/test.jpg",
+                "wa_message_id": "wa-7",
+                "persist": True,
+            },
+            processor,
+        )
+
+        self.assertEqual(res["type"], "result")
+        self.assertEqual(res["id"], 7)
+        self.assertEqual(res["reply_text"], outcome.reply_text)
+        self.assertIn("ALERTA — NO SE PUDO ANULAR", res["alert_text"])
+        self.assertEqual(len(res["outcomes"]), 1)
+        self.assertEqual(res["outcomes"][0]["estado"], "REVISION_MANUAL")
+        processor.process_message.assert_called_once_with(
+            zona="39628",
+            grupo="ANULADOS JAMUNDÍ",
+            remitente="Luceny",
+            texto_mensaje="para anular",
+            foto_path=Path("data/fotos/test.jpg"),
+            wa_message_id="wa-7",
+            persist=True,
+        )
+
+    def test_handle_command_unknown_returns_error(self) -> None:
+        from src.transport.bridge_worker import handle_command
+
+        processor = MagicMock()
+        res = handle_command({"id": 99, "cmd": "ping_invalido"}, processor)
+
+        self.assertEqual(res["type"], "error")
+        self.assertEqual(res["id"], 99)
+        self.assertIn("Comando desconocido", res["error"])
+
+    def test_storage_stats_list_and_get_solicitud(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            storage = AuditStorage(Path(tmp) / "test.db")
+            id1 = storage.save_solicitud(
+                wa_message_id="m1",
+                grupo="ANULADOS JAMUNDÍ",
+                zona="39628",
+                remitente="Luceny",
+                foto_path="/app/data/fotos/foto1.jpg",
+                texto_mensaje="no imprimio",
+                serie="G1S",
+                numero="0005084540",
+                motivo="NO IMPRESO",
+                nota="No imprimio la serie",
+                observaciones="TAT EL RODEO",
+                valor=6000.0,
+                estado="ANULADO",
+                codigo_generado="27959",
+                detalle="Registrado correctamente",
+                payload={"serie": "G1S0005084540"},
+            )
+            storage.save_solicitud(
+                wa_message_id="m2",
+                grupo="Anulados",
+                zona="39627",
+                remitente="Carlos",
+                foto_path="/app/data/fotos/foto2.jpg",
+                texto_mensaje="valor 5000",
+                serie="G1M",
+                numero="0003166418",
+                motivo="BIEN IMPRESO",
+                nota="Error en el valor del formulario",
+                observaciones="PORTAL",
+                valor=5000.0,
+                estado="REVISION_MANUAL",
+                codigo_generado=None,
+                detalle="Precio no coincide",
+                payload={},
+            )
+
+            stats = storage.get_stats()
+            self.assertEqual(stats["total"], 2)
+            self.assertEqual(stats["today_total"], 2)
+            self.assertEqual(stats["by_estado"]["ANULADO"], 1)
+            self.assertEqual(stats["by_estado"]["REVISION_MANUAL"], 1)
+            self.assertEqual(stats["valor_anulado_total"], 6000.0)
+            self.assertEqual(stats["valor_anulado_hoy"], 6000.0)
+            self.assertEqual(len(stats["daily_7d"]), 7)
+            self.assertEqual(stats["by_zona"]["39628"]["anulados"], 1)
+
+            listed = storage.list_solicitudes(estado="ANULADO", search="27959", limit=10, offset=0)
+            self.assertEqual(listed["total"], 1)
+            self.assertEqual(listed["items"][0]["id"], id1)
+            self.assertEqual(listed["items"][0]["foto_name"], "foto1.jpg")
+
+            detail = storage.get_solicitud(id1)
+            self.assertIsNotNone(detail)
+            self.assertEqual(detail["codigo_generado"], "27959")
+            self.assertEqual(detail["payload"]["serie"], "G1S0005084540")
+
+    def test_handle_command_dashboard_queries(self) -> None:
+        from src.business.puntos_venta import PuntoVenta
+        from src.transport.bridge_worker import handle_command
+
+        with tempfile.TemporaryDirectory() as tmp:
+            storage = AuditStorage(Path(tmp) / "test.db")
+            rec_id = storage.save_solicitud(
+                wa_message_id="m10",
+                grupo="ANULADOS JAMUNDÍ",
+                zona="39628",
+                remitente="Ana",
+                foto_path="data/fotos/a.jpg",
+                texto_mensaje="",
+                serie="G1S",
+                numero="0001112223",
+                motivo="MAL IMPRESO",
+                nota="Otros",
+                observaciones="EL RODEO",
+                valor=8000.0,
+                estado="ANULADO",
+                codigo_generado="30001",
+                detalle="OK",
+            )
+            processor = MagicMock()
+            processor.storage = storage
+            processor.puntos_venta = PuntosVentaCatalog(
+                [
+                    PuntoVenta(zona="39628", codigo_pdv="101", nombre_pdv="EL RODEO", subzona="JAMUNDI"),
+                    PuntoVenta(zona="39627", codigo_pdv="202", nombre_pdv="LA ESTANCIA", subzona="YUMBO"),
+                ]
+            )
+
+            stats_res = handle_command({"id": 10, "cmd": "get_stats"}, processor)
+            self.assertEqual(stats_res["type"], "stats")
+            self.assertEqual(stats_res["stats"]["total"], 1)
+
+            recs_res = handle_command({"id": 11, "cmd": "list_records", "zona": "39628"}, processor)
+            self.assertEqual(recs_res["type"], "records")
+            self.assertEqual(recs_res["total"], 1)
+
+            rec_res = handle_command({"id": 12, "cmd": "get_record", "record_id": rec_id}, processor)
+            self.assertEqual(rec_res["type"], "record")
+            self.assertEqual(rec_res["record"]["codigo_generado"], "30001")
+
+            cat_res = handle_command({"id": 13, "cmd": "list_catalog", "zona": "39628", "search": "rodeo"}, processor)
+            self.assertEqual(cat_res["type"], "catalog")
+            self.assertEqual(cat_res["total"], 1)
+            self.assertEqual(cat_res["items"][0]["codigo_pdv"], "101")
+
+
+if __name__ == "__main__":
+    unittest.main()
