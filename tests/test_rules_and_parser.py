@@ -1383,5 +1383,153 @@ class LearningMemoryTests(unittest.TestCase):
             self.assertEqual(storage.get_learning_summary()["total"], 0)
 
 
+class QuincenazoDomingueroMysTests(unittest.TestCase):
+    def test_mys_series_accepted_in_both_zones_for_quincenazo_and_dominguero(self) -> None:
+        future_lookup_servired = LookupResult(
+            found=True,
+            can_annul=True,
+            zona="39628",
+            serie="MYS",
+            numero="0054126942",
+            serie_completa="MYS0054126942",
+            loteria="QUINCENAZO",
+            fecha_sorteo="30/11/2026",
+            hora_final="22:00:00",
+            valor=4000,
+            documento="1002987941",
+            modal_fields={"codigo_loteria": "306", "nombre_loteria": "QUINCENAZO", "es_exento_minimo": "1"},
+        )
+        extracted_qzo = ExtractedTicket(
+            serie="MYS",
+            numero="0054126942",
+            motivo="PROMOCIONAL",
+            nota="Otros",
+            observaciones="ANULAR QUINCENAZO",
+            valor_foto=4000,
+            cedula_foto="1002987941",
+            confianza=0.95,
+        )
+        res_servired = validate_ticket_for_annulment(
+            extracted_qzo,
+            future_lookup_servired,
+            zona="39628",
+            now=datetime(2026, 11, 30, 10, 0, 0),
+        )
+        self.assertTrue(res_servired.ok)
+        self.assertEqual(res_servired.motivo, "PROMOCIONAL")
+        self.assertEqual(res_servired.nota, "Otros")
+
+        future_lookup_multired = future_lookup_servired.model_copy(
+            update={
+                "zona": "39627",
+                "numero": "0070743536",
+                "serie_completa": "MYS0070743536",
+                "loteria": "DOMINGUERO",
+                "valor": 2000,
+                "documento": "1032386540",
+                "modal_fields": {"codigo_loteria": "308", "nombre_loteria": "DOMINGUERO", "es_exento_minimo": "1"},
+            }
+        )
+        extracted_dom = extracted_qzo.model_copy(
+            update={
+                "numero": "0070743536",
+                "valor_foto": 2000,
+                "cedula_foto": "1032386540",
+                "observaciones": "DOMINGUERO ANULADO",
+            }
+        )
+        res_multired = validate_ticket_for_annulment(
+            extracted_dom,
+            future_lookup_multired,
+            zona="39627",
+            now=datetime(2026, 11, 30, 10, 0, 0),
+        )
+        self.assertTrue(res_multired.ok)
+        self.assertEqual(res_multired.motivo, "PROMOCIONAL")
+
+    def test_normalize_batch_four_quincenazos_and_six_domingueros_with_alias(self) -> None:
+        from src.extraction.vision import _normalize_batch
+
+        batch_4 = _normalize_batch(
+            {
+                "es_anulacion": True,
+                "explicacion": "4 Quincenazos",
+                "formularios": [
+                    {
+                        "serie": ser,
+                        "numero": num,
+                        "motivo": "PROMOCIONAL",
+                        "nota": "Otros",
+                        "observaciones": "ANULAR QUINCENAZO",
+                        "valor_foto": 4000,
+                        "cedula_foto": "1002987941",
+                        "loteria_foto": "QZO",
+                        "punto_venta_foto": "",
+                        "confianza": 0.94,
+                    }
+                    for ser, num in [
+                        ("MYS", "0054126942"),
+                        ("MY5", "0054126962"),
+                        ("MYS", "0054126948"),
+                        ("MYS", "0054126910"),
+                    ]
+                ],
+            },
+            motor="gemini:test",
+        )
+        self.assertEqual(len(batch_4.formularios), 4)
+        self.assertTrue(all(item.serie == "MYS" for item in batch_4.formularios))
+
+        batch_6 = _normalize_batch(
+            {
+                "es_anulacion": True,
+                "explicacion": "6 Domingueros",
+                "formularios": [
+                    {
+                        "serie": "MYS",
+                        "numero": num,
+                        "motivo": "PROMOCIONAL",
+                        "nota": "Otros",
+                        "observaciones": "DOMINGUERO ANULADO",
+                        "valor_foto": 2000,
+                        "cedula_foto": "1032386540",
+                        "loteria_foto": "4DM",
+                        "punto_venta_foto": "",
+                        "confianza": 0.90,
+                    }
+                    for num in [
+                        "0070743536",
+                        "0070743539",
+                        "0070743517",
+                        "0070743518",
+                        "0070743519",
+                        "0070743540",
+                    ]
+                ],
+            },
+            motor="gemini:test",
+        )
+        self.assertEqual(len(batch_6.formularios), 6)
+        self.assertTrue(all(item.serie == "MYS" and item.valor_foto == 2000 for item in batch_6.formularios))
+
+    def test_infer_motivo_and_non_annulment_guards_for_mys_and_promo(self) -> None:
+        from src.business.processor import _is_non_annulment_text
+
+        self.assertEqual(infer_motivo_nota_from_text("Anular quincenazo"), ("PROMOCIONAL", "Otros"))
+        self.assertEqual(infer_motivo_nota_from_text("Dominguero ANULADO"), ("PROMOCIONAL", "Otros"))
+        self.assertFalse(_is_non_annulment_text("Devolucion de loteria quincenazo MYS0054126942"))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            storage = AuditStorage(Path(tmp) / "mys_guard.db")
+            storage.upsert_learning(
+                tipo="ignorar_patron",
+                origen="manual",
+                zona="",
+                patron="SALUDOS BUENOS DIAS",
+                valor_objetivo="IGNORAR",
+            )
+            self.assertIsNone(storage.find_ignore_pattern("Saludos buenos dias, quincenazo MYS0054126942", "39628"))
+
+
 if __name__ == "__main__":
     unittest.main()

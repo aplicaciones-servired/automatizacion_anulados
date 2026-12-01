@@ -30,7 +30,7 @@ _ITEM_SCHEMA = {
     "properties": {
         "serie": {
             "type": "string",
-            "description": "Prefijo de serie del formulario: G1S, G1M, 100 o 200. Si no es legible, cadena vacia.",
+            "description": "Prefijo de serie del formulario: G1S, G1M, MYS, 100 o 200. Si no es legible, cadena vacia.",
         },
         "numero": {
             "type": "string",
@@ -126,12 +126,13 @@ Analiza cuidadosamente la imagen adjunta y el texto del mensaje enviado en el gr
 
 Reglas de lectura de la foto:
 0. Primero determina `es_anulacion`:
-   - Si la foto/mensaje corresponde a **devolucion de loterias fisicas** (billetes o fracciones), recibos de giros/recargas, memes, stickers, saludos o algo que NO es anular formularios de chance o Baloto (`G1S`/`G1M`/`100`/`200`), responde `es_anulacion = false` y `formularios = []`.
+   - Si la foto/mensaje corresponde a **devolucion de loterias fisicas** (billetes o fracciones), recibos de giros/recargas, memes, stickers, saludos o algo que NO es anular formularios de chance, Quincenazo (`QZO`), Dominguero (`4DM`) o Baloto (`G1S`/`G1M`/`MYS`/`100`/`200`), responde `es_anulacion = false` y `formularios = []`.
 1. Busca los codigos de formulario en la foto:
-   - En colillas impresas: despues de `ID:` (chance, ej. `ID: G1M0005454690`, `ID: G1S0004995795`) o despues de `SER:` (Baloto, ej. `SER: G1M0005519675`). NO confundas `ID.TRA:` ni `COD.SEG:` con el codigo del formulario.
-   - En notas manuscritas (`NO IMPRESO`): la asesora escribe `Id: G1S-0004957196`, `G1M-0005309967`, etc. En letra manuscrita `G` puede parecer `6` y `1` puede parecer trazado inclinado o `I`; los prefijos validos de `serie` son UNICAMENTE `G1S`, `G1M`, `100` o `200` seguidos de 10 digitos.
-   - **MULTIPLES FORMULARIOS EN UNA FOTO**: Si en la misma hoja/foto aparecen 2 o mas codigos (por ejemplo `Id: G1S-0004957196` y `Id: G1S-0004957197`, con `Valor: 5.000 c/u` o un valor por cada uno), devuelve **un objeto en `formularios` por cada codigo**, asignando a cada uno su `serie`, `numero`, `valor_foto` individual (ej. `5000` si dice `5.000 c/u`), `cedula_foto`, `motivo`, `nota` y `observaciones`.
-2. Lee con total precision el **precio/valor** (`TOTAL $9,000` -> `9000`, `Total$1,680` -> `1680`, `valor: $ 2380` -> `2380`, `Valor: 5.000 c/u` -> `5000`) y la cedula (`1.059.238.467`, `1002987941`, `CC 1243138673`, etc.), ya que el sistema validara que serie y precio coincidan exactamente antes de anular.
+   - En colillas impresas de chance/Baloto: despues de `ID:` (chance, ej. `ID: G1M0005454690`, `ID: G1S0004995795`), despues de `SER:` (Baloto, ej. `SER: G1M0005519675`), o despues de `Frm:` en Quincenazos (`QZO`) y Domingueros (`4DM`), ej. `Frm:MYS0054126942` o `Frm:MYS0070743536` (`serie = "MYS"`, `numero` = los 10 digitos siguientes).
+   - NO confundas `ID.TRA:`, `COD.SEG:`, `Id:1000633507833`, `Id:15A3630C242D`, `V:<cedula>`, `Ag:<pdv>`, `C:76364` ni `TER:` con el codigo del formulario (`serie` + `numero`). En tiquetes de Quincenazo/Dominguero `V:` es la cedula del vendedor (`cedula_foto`).
+   - En notas manuscritas (`NO IMPRESO`): la asesora escribe `Id: G1S-0004957196`, `G1M-0005309967`, `MYS-0054126942`, etc. En letra manuscrita `G` puede parecer `6` y `1` puede parecer trazado inclinado o `I`; los prefijos validos de `serie` son UNICAMENTE `G1S`, `G1M`, `MYS`, `100` o `200` seguidos de 10 digitos.
+   - **MULTIPLES FORMULARIOS EN UNA FOTO**: Si en la misma foto hay varios formularios (por ejemplo 2, 4, 6 o mas colillas acomodadas en cuadricula o fila, como lotes de Quincenazos o Domingueros, incluso con "ANULADO" rayado encima), devuelve **un objeto en `formularios` por cada colilla visible**, asignando a cada uno su `serie`, `numero`, `valor_foto` individual (ej. `Tot$4000`/`QZO 4000` -> `4000`, `Tot$2000`/`4DM 2000` -> `2000`, `5.000 c/u` -> `5000`), `cedula_foto`, `motivo`, `nota` y `observaciones`. Si en algun tiquete particular el rayado tapa un digito de `Frm:` o el precio, pon `confianza` menor a 0.50 SOLO en ese tiquete y lee con normalidad los demas tiquetes nítidos.
+2. Lee con total precision el **precio/valor** (`TOTAL $9,000` -> `9000`, `Tot$4000` / `QZO 4000` -> `4000`, `Tot$2000` / `4DM 2000` -> `2000`, `Total$1,680` -> `1680`, `valor: $ 2380` -> `2380`, `Valor: 5.000 c/u` -> `5000`) y la cedula (`V:1002987941`, `V:1032386540`, `1.059.238.467`, `CC 1243138673`, etc.), ya que el sistema validara que serie y precio coincidan exactamente antes de anular.
 3. Clasifica `motivo` y `nota` combinando la foto y el texto del mensaje:
    - Si dice `No imprimio` (escrito a mano en papel en blanco con los datos escritos o por mensaje):
      motivo = `NO IMPRESO`, nota = `No imprimio la serie` (NO uses `EN BLANCO` cuando dice `No imprimio`).
@@ -143,9 +144,10 @@ Reglas de lectura de la foto:
      motivo = `MAL IMPRESO`, nota = `Informacion incompleta` (o `Serie ilegible` si la serie no se lee).
    - Si el papel esta en blanco sin ser caso `No imprimio` (por ejemplo imprimio en papel blanco / fallo de cinta):
      motivo = `EN BLANCO`, nota = `Formulario impreso en papel blanco`.
-   - Si mencionan promocional (solo para Domingueros o Quincenazos):
-     motivo = `PROMOCIONAL`, nota = causal correspondiente.
-   - Si el tiquete esta bien impreso pero dicen que se equivocaron de loteria, de valor o de numero:
+   - Si es **Quincenazo (`QZO`)** o **Dominguero (`4DM`)** (o mencionan promocional / "Anular quincenazo" / "Dominguero" / "ANULADO") y NO indican un dano de impresion ni error de loteria/valor/serie especifico:
+     motivo = `PROMOCIONAL`, nota = `Otros`.
+   - Si mencionan promocional con otra causal especifica de la lista, usa motivo = `PROMOCIONAL` y esa nota.
+   - Si el tiquete esta bien impreso (no Quincenazo/Dominguero) pero dicen que se equivocaron de loteria, de valor o de numero:
      motivo = `BIEN IMPRESO`, y nota = `Error en la loteria` o `Error en el valor del formulario` o `Error en el numero de serie` segun corresponda.
 4. Si un dato es dudoso o ilegible, o si el texto de WhatsApp indica una serie o un precio distinto al visible en la foto, NO lo inventes: pon `confianza` menor a 0.50 y explicalo en `explicacion`.
 5. Si en la foto (manuscrito) o en el texto de WhatsApp aparece el nombre o numero del punto de venta (ej. 'Portal Jamundi 2', 'Carbonero', 'Punto 88', 'Pto 27', 'Terranova 3'), escribelo tal cual en `punto_venta_foto` (sin incluir el nombre del vendedor ni la cedula). Si no aparece, deja cadena vacia.
@@ -159,10 +161,12 @@ _SERIE_ALIASES = {
     "61S": "G1S",
     "GIS": "G1S",
     "6IS": "G1S",
+    "MY5": "MYS",
+    "MVS": "MYS",
 }
 
 
-def prepare_image_jpeg_bytes(image_path: Path, max_side: int = 1600) -> bytes:
+def prepare_image_jpeg_bytes(image_path: Path, max_side: int = 2048) -> bytes:
     """Corrige orientación EXIF y optimiza tamaño de la imagen para visión/OCR."""
     with Image.open(image_path) as img:
         img = ImageOps.exif_transpose(img).convert("RGB")
@@ -380,6 +384,8 @@ def infer_motivo_nota_from_text(combined_text: str) -> tuple[str | None, str | N
         return ("MAL IMPRESO", "Informacion incompleta")
     if "bien impreso" in low:
         return ("BIEN IMPRESO", "Otros")
+    if any(k in low for k in ("quincenazo", "dominguero", "promocional", "qzo", "4dm")):
+        return ("PROMOCIONAL", "Otros")
     return (None, None)
 
 
@@ -402,7 +408,7 @@ def extract_with_local_ocr(image_path: Path, message_text: str) -> ExtractedTick
 
     serie = None
     numero = None
-    match = re.search(r"(G1S|G1M|100|200)\s*-?\s*([0-9]{5,10})", combined.upper())
+    match = re.search(r"(G1S|G1M|MYS|100|200)\s*-?\s*([0-9]{5,10})", combined.upper())
     if match:
         serie = match.group(1)
         numero = normalize_numero(match.group(2))

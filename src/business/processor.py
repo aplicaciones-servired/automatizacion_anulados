@@ -129,7 +129,7 @@ def _is_non_annulment_text(texto_mensaje: str) -> bool:
     if not norm:
         return False
     has_annul_kw = any(
-        kw in norm for kw in ("anula", "g1s", "g1m", "no imprim", "rollo", "mal impreso", "bien impreso", "remont")
+        kw in norm for kw in ("anula", "g1s", "g1m", "mys", "quincenazo", "dominguero", "no imprim", "rollo", "mal impreso", "bien impreso", "remont")
     )
     if has_annul_kw:
         return False
@@ -150,7 +150,7 @@ def _extract_clean_motivo_phrase(texto_mensaje: str) -> str:
     norm = "".join(
         ch for ch in unicodedata.normalize("NFD", texto_mensaje) if unicodedata.category(ch) != "Mn"
     )
-    cleaned = re.sub(r"\b(?:G1S|G1M|100|200)\s*-?\s*\d{4,10}\b", " ", norm, flags=re.IGNORECASE)
+    cleaned = re.sub(r"\b(?:G1S|G1M|MYS|100|200)\s*-?\s*\d{4,10}\b", " ", norm, flags=re.IGNORECASE)
     cleaned = re.sub(r"\b\d{4,12}\b", " ", cleaned)
     cleaned = _NOISE_PHRASES_RE.sub(" ", cleaned)
     cleaned = re.sub(r"[^a-zA-Z0-9\s]", " ", cleaned)

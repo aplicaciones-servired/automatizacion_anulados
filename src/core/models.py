@@ -17,7 +17,7 @@ ZONA_POR_SERIE: dict[str, str] = {
 
 EXEMPT_LOTTERY_CODES: set[str] = {"306", "308"}
 
-VALID_SERIES: tuple[str, ...] = ("G1S", "G1M", "100", "200")
+VALID_SERIES: tuple[str, ...] = ("G1S", "G1M", "MYS", "100", "200")
 
 VALID_MOTIVOS: tuple[str, ...] = (
     "EN BLANCO",
@@ -61,7 +61,7 @@ class ExtractedTicket(BaseModel):
         default=True,
         description="True si corresponde a una anulación de colilla/formulario; False si es otro trámite.",
     )
-    serie: Optional[str] = Field(default=None, description="Prefijo de serie: G1S, G1M, 100 o 200.")
+    serie: Optional[str] = Field(default=None, description="Prefijo de serie: G1S, G1M, MYS, 100 o 200.")
     numero: Optional[str] = Field(default=None, description="Número de 10 dígitos del formulario (sin prefijo de serie).")
     motivo: Optional[str] = Field(default=None, description="Uno de: EN BLANCO, BIEN IMPRESO, MAL IMPRESO, NO IMPRESO.")
     nota: Optional[str] = Field(default=None, description="Causal exacta del aplicativo Control de Anulados.")
