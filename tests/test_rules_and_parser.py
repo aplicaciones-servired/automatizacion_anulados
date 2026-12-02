@@ -1996,6 +1996,9 @@ class PendingQueueAndManualRecoveryTests(unittest.TestCase):
             stats = storage.get_stats()
             self.assertEqual(stats["pending_count"], 2)
             self.assertEqual(stats["today_pending_count"], 2)
+            self.assertEqual(stats["valor_anulado_hoy"], 3000.0)
+            self.assertEqual(stats["today_by_zona"]["39627"]["valor_anulado"], 3000.0)
+            self.assertEqual(stats["daily_7d"][-1]["valor_anulado"], 3000.0)
 
             pending_list = storage.list_solicitudes(estado="PENDIENTES")
             self.assertEqual(pending_list["total"], 2)

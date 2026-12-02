@@ -244,6 +244,25 @@ class AuditStorage:
                     "valor_anulado": float(row["valor_anulado"] or 0.0),
                 }
 
+            today_by_zona: dict[str, dict[str, Any]] = {}
+            for row in conn.execute(
+                """
+                SELECT zona,
+                       COUNT(*) AS total,
+                       SUM(CASE WHEN estado = 'ANULADO' THEN 1 ELSE 0 END) AS anulados,
+                       COALESCE(SUM(CASE WHEN estado = 'ANULADO' THEN valor ELSE 0 END), 0) AS valor_anulado
+                FROM solicitudes
+                WHERE created_at LIKE ?
+                GROUP BY zona
+                """,
+                (today_like,),
+            ):
+                today_by_zona[str(row["zona"])] = {
+                    "total": int(row["total"] or 0),
+                    "anulados": int(row["anulados"] or 0),
+                    "valor_anulado": float(row["valor_anulado"] or 0.0),
+                }
+
             valor_row = conn.execute(
                 """
                 SELECT
@@ -260,7 +279,8 @@ class AuditStorage:
                 SELECT substr(created_at, 1, 10) AS dia,
                        COUNT(*) AS total,
                        SUM(CASE WHEN estado = 'ANULADO' THEN 1 ELSE 0 END) AS anulados,
-                       SUM(CASE WHEN estado IN ('RECHAZADO', 'REVISION_MANUAL', 'ERROR') THEN 1 ELSE 0 END) AS fallos
+                       SUM(CASE WHEN estado IN ('RECHAZADO', 'REVISION_MANUAL', 'ERROR') THEN 1 ELSE 0 END) AS fallos,
+                       COALESCE(SUM(CASE WHEN estado = 'ANULADO' THEN valor ELSE 0 END), 0) AS valor_anulado
                 FROM solicitudes
                 WHERE substr(created_at, 1, 10) >= ?
                 GROUP BY substr(created_at, 1, 10)
@@ -279,6 +299,7 @@ class AuditStorage:
                         "total": int(r["total"] or 0) if r else 0,
                         "anulados": int(r["anulados"] or 0) if r else 0,
                         "fallos": int(r["fallos"] or 0) if r else 0,
+                        "valor_anulado": float(r["valor_anulado"] or 0.0) if r else 0.0,
                     }
                 )
 
@@ -311,6 +332,7 @@ class AuditStorage:
                 "pending_count": pending_count,
                 "today_pending_count": today_pending_count,
                 "by_zona": by_zona,
+                "today_by_zona": today_by_zona,
                 "valor_anulado_total": float(valor_row["total_valor"] or 0.0) if valor_row else 0.0,
                 "valor_anulado_hoy": float(valor_row["today_valor"] or 0.0) if valor_row else 0.0,
                 "daily_7d": daily_7d,

@@ -93,6 +93,7 @@ export interface DailyStat {
   total: number;
   anulados: number;
   fallos: number;
+  valor_anulado?: number;
 }
 
 export interface StatsResponse {
@@ -103,6 +104,7 @@ export interface StatsResponse {
   pending_count?: number;
   today_pending_count?: number;
   by_zona: Record<string, ZoneStat>;
+  today_by_zona?: Record<string, ZoneStat>;
   valor_anulado_total: number;
   valor_anulado_hoy: number;
   daily_7d: DailyStat[];

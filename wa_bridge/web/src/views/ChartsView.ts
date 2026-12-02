@@ -35,7 +35,7 @@ export class ChartsView extends BaseView {
   render(stats: StatsResponse): void {
     this.renderDonut(stats.by_estado || {}, Number(stats.total || 0));
     this.renderBarChart7d(stats.daily_7d || []);
-    this.renderZoneBreakdown(stats.by_zona || {});
+    this.renderZoneBreakdown(stats.by_zona || {}, stats.today_by_zona || {});
   }
 
   private renderDonut(byEstado: Record<string, number>, total: number): void {
@@ -111,7 +111,7 @@ export class ChartsView extends BaseView {
         const dayLbl = String(d.day || "").slice(5);
         return `
           <g>
-            <title>${Formatters.escapeHtml(d.day)}: ${anul} anulados, ${fail} fallos</title>
+            <title>${Formatters.escapeHtml(d.day)}: ${anul} anulados (${Formatters.money(d.valor_anulado)}), ${fail} fallos</title>
             ${failH > 0 ? `<rect x="${x.toFixed(1)}" y="${yFail.toFixed(1)}" width="${barW.toFixed(1)}" height="${failH.toFixed(1)}" rx="3" fill="#f59e0b"/>` : ""}
             ${anulH > 0 ? `<rect x="${x.toFixed(1)}" y="${yAnul.toFixed(1)}" width="${barW.toFixed(1)}" height="${anulH.toFixed(1)}" rx="3" fill="#10b981"/>` : ""}
             <text x="${(x + barW / 2).toFixed(1)}" y="${h - 8}" text-anchor="middle" fill="#94a3b8" font-size="10">${Formatters.escapeHtml(dayLbl)}</text>
@@ -126,7 +126,7 @@ export class ChartsView extends BaseView {
       </svg>`;
   }
 
-  private renderZoneBreakdown(byZona: Record<string, ZoneStat>): void {
+  private renderZoneBreakdown(byZona: Record<string, ZoneStat>, todayByZona: Record<string, ZoneStat>): void {
     const zones = [
       { id: "39628", name: "SERVIRED (39628)" },
       { id: "39627", name: "MULTIRED (39627)" },
@@ -135,14 +135,15 @@ export class ChartsView extends BaseView {
     Formatters.byId<HTMLDivElement>("zone-breakdown").innerHTML = zones
       .map((z) => {
         const info: ZoneStat = byZona[z.id] || { total: 0, anulados: 0, valor_anulado: 0 };
+        const todayInfo: ZoneStat = todayByZona[z.id] || { total: 0, anulados: 0, valor_anulado: 0 };
         const pct = Math.round((Number(info.total || 0) / totalAll) * 100);
         return `
           <div class="zone-box">
             <div style="display: flex; justify-content: space-between; font-size: 12.5px; font-weight: 700;">
               <span>${z.name}</span>
-              <span>${info.anulados || 0} / ${info.total || 0}</span>
+              <span>Hoy: ${todayInfo.anulados || 0} · ${Formatters.money(todayInfo.valor_anulado)}</span>
             </div>
-            <div class="muted" style="font-size: 12px; margin-top: 2px;">Valor: ${Formatters.money(info.valor_anulado)} (${pct}%)</div>
+            <div class="muted" style="font-size: 12px; margin-top: 2px;">Histórico: ${info.anulados || 0} / ${info.total || 0} · ${Formatters.money(info.valor_anulado)} (${pct}%)</div>
             <div class="progress-track"><div class="progress-fill" style="width: ${pct}%;"></div></div>
           </div>`;
       })

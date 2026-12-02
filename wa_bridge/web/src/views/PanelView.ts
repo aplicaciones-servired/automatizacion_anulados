@@ -97,13 +97,18 @@ export class PanelView extends BaseView {
     const rate = todayTotal > 0 ? Math.round((todayAnulados / todayTotal) * 100) : 0;
 
     Formatters.byId<HTMLElement>("kpi-today-anulados").textContent = String(todayAnulados);
-    Formatters.byId<HTMLElement>("kpi-today-valor").textContent = `${Formatters.money(stats.valor_anulado_hoy)} · Éxito: ${rate}%`;
+    Formatters.byId<HTMLElement>("kpi-today-valor").textContent = `Tasa éxito: ${rate}% · ${todayTotal} recibidas`;
     Formatters.byId<HTMLElement>("kpi-today-fallos").textContent = String(todayRev + todayRech + todayErr);
     Formatters.byId<HTMLElement>("kpi-today-rev").textContent = `${todayRev} revisión · ${todayRech} rechazados · ${todayErr} error`;
     Formatters.byId<HTMLElement>("kpi-total").textContent = Number(stats.total || 0).toLocaleString("es-CO");
 
     const totalAnulados = Number((stats.by_estado || {}).ANULADO || 0);
     Formatters.byId<HTMLElement>("kpi-total-anulados").textContent = `${totalAnulados.toLocaleString("es-CO")} anulados acumulados`;
+    const todayByZona = stats.today_by_zona || {};
+    const today39628 = Number((todayByZona["39628"] || {}).valor_anulado || 0);
+    const today39627 = Number((todayByZona["39627"] || {}).valor_anulado || 0);
+    Formatters.byId<HTMLElement>("kpi-valor-hoy").textContent = Formatters.money(stats.valor_anulado_hoy);
+    Formatters.byId<HTMLElement>("kpi-valor-hoy-zona").textContent = `SERVIRED: ${Formatters.money(today39628)} · MULTIRED: ${Formatters.money(today39627)}`;
     Formatters.byId<HTMLElement>("kpi-valor-total").textContent = Formatters.money(stats.valor_anulado_total);
 
     const pendingCount = Number(stats.pending_count || 0);
