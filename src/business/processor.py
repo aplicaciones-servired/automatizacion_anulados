@@ -213,6 +213,7 @@ class AnnulmentProcessor:
             extract_kwargs: dict[str, object] = {
                 "gemini_api_key": self.settings.gemini_api_key,
                 "gemini_model": self.settings.gemini_model,
+                "verify_unmarked": self.settings.require_anulado_mark,
             }
             if learning_ctx:
                 extract_kwargs["learning_context"] = learning_ctx
@@ -322,6 +323,7 @@ class AnnulmentProcessor:
                 extract_kwargs: dict[str, object] = {
                     "gemini_api_key": self.settings.gemini_api_key,
                     "gemini_model": self.settings.gemini_model,
+                    "verify_unmarked": self.settings.require_anulado_mark,
                 }
                 if learning_ctx:
                     extract_kwargs["learning_context"] = learning_ctx

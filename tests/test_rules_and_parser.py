@@ -627,6 +627,98 @@ class VisionFailoverTests(unittest.TestCase):
             for m in models_order:
                 self.assertIn(m, err_msg)
 
+    def test_second_pass_visual_check_confirms_cursive_anulado_mark_and_skips_when_already_marked(self) -> None:
+        from src.extraction.vision import extract_batch_with_gemini
+
+        with tempfile.TemporaryDirectory() as tmp:
+            img_path = Path(tmp) / "cursive.jpg"
+            Image.new("RGB", (80, 80), color=(240, 240, 240)).save(img_path)
+
+            pass1_unmarked = MagicMock(status_code=200)
+            pass1_unmarked.json.return_value = {
+                "output_text": json.dumps(
+                    {
+                        "es_anulacion": True,
+                        "explicacion": "Falta marca",
+                        "formularios": [
+                            {
+                                "serie": "G1S",
+                                "numero": "0005083322",
+                                "motivo": "BIEN IMPRESO",
+                                "nota": "Otros",
+                                "observaciones": "SALIO REPETIDO",
+                                "valor_foto": 6000,
+                                "cedula_foto": "1030554222",
+                                "loteria_foto": "VALLE",
+                                "punto_venta_foto": "Polo",
+                                "confianza": 0.92,
+                                "texto_marca_anulado": "",
+                                "tiene_marca_anulado": False,
+                            }
+                        ],
+                    }
+                )
+            }
+            pass2_confirmed = MagicMock(status_code=200)
+            pass2_confirmed.json.return_value = {
+                "output_text": json.dumps(
+                    {
+                        "manuscritos_visibles": "error salio repetido, 1030554222, Polo, Anulado",
+                        "texto_marca_anulado": "Anulado",
+                        "tiene_marca_anulado": True,
+                    }
+                )
+            }
+
+            with patch("src.extraction.vision.requests.post", side_effect=[pass1_unmarked, pass2_confirmed]) as mock_post:
+                batch = extract_batch_with_gemini(img_path, "", api_key="test-key", model="gemini-4-hydrogen")
+            self.assertEqual(mock_post.call_count, 2)
+            self.assertEqual(len(batch.formularios), 1)
+            self.assertTrue(batch.formularios[0].tiene_marca_anulado)
+
+            # Si la pasada 1 ya detectó la marca, NO hace segunda llamada
+            with patch("src.extraction.vision.requests.post", return_value=self._valid_gemini_response()) as mock_post_marked:
+                marked_batch = extract_batch_with_gemini(img_path, "", api_key="test-key", model="gemini-4-hydrogen")
+            self.assertEqual(mock_post_marked.call_count, 1)
+            self.assertTrue(marked_batch.formularios[0].tiene_marca_anulado)
+
+            # Con verify_unmarked=False no hace segunda llamada
+            with patch("src.extraction.vision.requests.post", return_value=pass1_unmarked) as mock_post_disabled:
+                no_verify_batch = extract_batch_with_gemini(
+                    img_path, "", api_key="test-key", model="gemini-4-hydrogen", verify_unmarked=False
+                )
+            self.assertEqual(mock_post_disabled.call_count, 1)
+            self.assertFalse(no_verify_batch.formularios[0].tiene_marca_anulado)
+
+            # Con 2 o más formularios no ejecuta segunda pasada global
+            two_unmarked = MagicMock(status_code=200)
+            two_unmarked.json.return_value = {
+                "output_text": json.dumps(
+                    {
+                        "es_anulacion": True,
+                        "explicacion": "Dos tiquetes",
+                        "formularios": [
+                            {"serie": "G1S", "numero": "0005083322", "confianza": 0.9, "tiene_marca_anulado": False},
+                            {"serie": "G1S", "numero": "0005083323", "confianza": 0.9, "tiene_marca_anulado": False},
+                        ],
+                    }
+                )
+            }
+            with patch("src.extraction.vision.requests.post", return_value=two_unmarked) as mock_post_two:
+                two_batch = extract_batch_with_gemini(img_path, "", api_key="test-key", model="gemini-4-hydrogen")
+            self.assertEqual(mock_post_two.call_count, 1)
+            self.assertFalse(two_batch.formularios[0].tiene_marca_anulado)
+
+            # Si la pasada 2 falla con 503, retorna tiene_marca_anulado=False sin lanzar excepción
+            resp_503 = MagicMock(status_code=503, text='{"error":{"code":"service_unavailable"}}')
+            with patch(
+                "src.extraction.vision.requests.post",
+                side_effect=[pass1_unmarked, resp_503, resp_503],
+            ) as mock_post_err:
+                fallback_batch = extract_batch_with_gemini(img_path, "", api_key="test-key", model="gemini-4-hydrogen")
+            self.assertEqual(mock_post_err.call_count, 3)
+            self.assertFalse(fallback_batch.formularios[0].tiene_marca_anulado)
+
 
 class NonAnnulmentIgnoreTests(unittest.TestCase):
     def test_ignores_lottery_devolucion_text_without_reply(self) -> None:
@@ -1987,6 +2079,27 @@ class QuincenazoDomingueroAndSerie100200Tests(unittest.TestCase):
                     {"serie": "G1M", "numero": "0005454999", "confianza": 0.9},
                     {"serie": "G1M", "numero": "0005455000", "confianza": 0.9, "tiene_marca_anulado": False},
                     {"serie": "G1M", "numero": "0005455001", "confianza": 0.9, "tiene_marca_anulado": True},
+                    {
+                        "serie": "G1M",
+                        "numero": "0005455002",
+                        "confianza": 0.9,
+                        "texto_marca_anulado": "Anulado",
+                        "tiene_marca_anulado": False,
+                    },
+                    {
+                        "serie": "G1M",
+                        "numero": "0005455003",
+                        "confianza": 0.9,
+                        "texto_marca_anulado": "Anular",
+                        "tiene_marca_anulado": False,
+                    },
+                    {
+                        "serie": "G1M",
+                        "numero": "0005455004",
+                        "confianza": 0.9,
+                        "texto_marca_anulado": "No aparece anulado",
+                        "tiene_marca_anulado": False,
+                    },
                 ],
             },
             motor="gemini:test",
@@ -1994,6 +2107,9 @@ class QuincenazoDomingueroAndSerie100200Tests(unittest.TestCase):
         self.assertFalse(batch.formularios[0].tiene_marca_anulado)
         self.assertFalse(batch.formularios[1].tiene_marca_anulado)
         self.assertTrue(batch.formularios[2].tiene_marca_anulado)
+        self.assertTrue(batch.formularios[3].tiene_marca_anulado)
+        self.assertTrue(batch.formularios[4].tiene_marca_anulado)
+        self.assertFalse(batch.formularios[5].tiene_marca_anulado)
 
         for valid_word in ("Anular", "ANULADO", "Anulada", "ANULADOS", "Anulación"):
             self.assertTrue(has_anulado_mark_text(f"texto {valid_word} 200"))

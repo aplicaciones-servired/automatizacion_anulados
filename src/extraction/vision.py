@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 
 import requests
-from PIL import Image, ImageOps
+from PIL import Image, ImageEnhance, ImageOps
 
 from src.core.models import ExtractedBatch, ExtractedTicket, VALID_MOTIVOS, VALID_NOTAS, VALID_SERIES, normalize_numero
 
@@ -30,11 +30,38 @@ _DAILY_QUOTA_COOLDOWN_SECONDS = 600.0
 _RPM_QUOTA_COOLDOWN_SECONDS = 45.0
 _MODEL_COOLDOWN_UNTIL: dict[str, float] = {}
 _ANULADO_MARK_RE = re.compile(r"ANUL(?:AD[OA]S?|AR|ACI[OÓ]N)", re.IGNORECASE)
+_NEGATIVE_MARK_PHRASES = (
+    "no se ve",
+    "no aparece",
+    "no tiene",
+    "no contiene",
+    "no se observa",
+    "no esta escrita",
+    "no está escrita",
+    "sin la palabra",
+    "sin marca",
+    "ausente",
+)
 
 
 def has_anulado_mark_text(text: str) -> bool:
     """Retorna True si el texto contiene ANULADO/ANULADA/ANULADOS/ANULAR/ANULACIÓN."""
     return bool(_ANULADO_MARK_RE.search(text or ""))
+
+
+def _is_positive_anulado_mark_evidence(text: str) -> bool:
+    """Retorna True si la transcripción cita explícitamente la marca física ANULADO/ANULAR sin negarla."""
+    cleaned = " ".join((text or "").strip().split())
+    if not cleaned:
+        return False
+    low = cleaned.lower()
+    if low in {"no", "sin", "ninguno", "ninguna", "n/a", "na"} or low.startswith(
+        ("no ", "no,", "no.", "sin ", "ningun ", "ningún ", "ninguna ", "n/a")
+    ):
+        return False
+    if any(phrase in low for phrase in _NEGATIVE_MARK_PHRASES):
+        return False
+    return has_anulado_mark_text(cleaned)
 
 _ITEM_SCHEMA = {
     "type": "object",
@@ -93,12 +120,21 @@ _ITEM_SCHEMA = {
             "type": "number",
             "description": "Nivel de confianza entre 0.0 y 1.0 sobre serie, numero, precio y motivo.",
         },
+        "texto_marca_anulado": {
+            "type": "string",
+            "description": (
+                "Transcripcion literal de la palabra ANULADO, ANULADA, ANULADOS, ANULAR o ANULACION si aparece "
+                "escrita a mano (incluyendo letra cursiva, trazo fino, diagonal, vertical o escrita directamente "
+                "ENCIMA del texto impreso como F.V, F.S, Frm, ID.TRA, TER o apuestas) o sellada sobre el papel en la foto. "
+                "Cadena vacia si no aparece en la foto."
+            ),
+        },
         "tiene_marca_anulado": {
             "type": "boolean",
             "description": (
                 "true UNICAMENTE si en la FOTO aparece escrita a mano, rayada o sellada sobre este formulario/papel "
-                "(en cualquier orientacion: horizontal, vertical o diagonal, incluso encima de los numeros impresos) "
-                "la palabra ANULADO, ANULADA, ANULADOS, ANULAR o ANULACION. "
+                "(en cualquier estilo o orientacion: imprenta, cursiva, trazo fino, horizontal, vertical o diagonal, "
+                "incluso escrita directamente encima de los datos impresos) la palabra ANULADO, ANULADA, ANULADOS, ANULAR o ANULACION. "
                 "false si no aparece escrita en la foto (aunque el mensaje de WhatsApp diga anular o anulado)."
             ),
         },
@@ -114,6 +150,7 @@ _ITEM_SCHEMA = {
         "loteria_foto",
         "punto_venta_foto",
         "confianza",
+        "texto_marca_anulado",
         "tiene_marca_anulado",
     ],
 }
@@ -174,7 +211,7 @@ Reglas de lectura de la foto:
      motivo = `BIEN IMPRESO`, y nota = `Error en la loteria` o `Error en el valor del formulario` o `Error en el numero de serie` segun corresponda.
 4. Si un dato es dudoso o ilegible, o si el texto de WhatsApp indica una serie o un precio distinto al visible en la foto, NO lo inventes: pon `confianza` menor a 0.50 y explicalo en `explicacion`.
 5. Si en la foto (manuscrito) o en el texto de WhatsApp aparece el nombre o numero del punto de venta (ej. 'Portal Jamundi 2', 'Carbonero', 'Punto 88', 'Pto 27', 'Terranova 3'), escribelo tal cual en `punto_venta_foto` (sin incluir el nombre del vendedor ni la cedula). Si no aparece, deja cadena vacia.
-6. **MARCA OBLIGATORIA "ANULADO" / "ANULAR" EN LA FOTO (`tiene_marca_anulado`)**: Revisa con mucho cuidado toda la **imagen** (incluyendo texto escrito a mano en sentido **vertical, girado de abajo hacia arriba / arriba hacia abajo, o diagonal, incluso superpuesto encima de los numeros o columnas impresas**) buscando si sobre cada formulario o nota manuscrita aparece escrita, marcada con lapicero/marcador/lapiz o sellada la palabra `ANULADO`, `ANULADA`, `ANULADOS`, `ANULAR` o `ANULACIÓN`. Si un formulario está cortado o partido en dos pedazos y la palabra `ANULADO`/`ANULAR` aparece en cualquiera de sus mitades o cruzando el corte entre ambas, marca `tiene_marca_anulado = true` para ese formulario. Si hay varios formularios independientes en la misma foto, evalua cada uno (o si la palabra cruza claramente el grupo de tiquetes). Pon `tiene_marca_anulado = true` SOLO si alguna de esas palabras es visible fisicamente dentro de la foto; si no esta escrita sobre el formulario en la foto, pon `tiene_marca_anulado = false` aunque el texto del mensaje de WhatsApp diga "anular" o "anulado".
+6. **MARCA OBLIGATORIA "ANULADO" / "ANULAR" EN LA FOTO (`texto_marca_anulado` y `tiene_marca_anulado`)**: Revisa con mucho cuidado toda la **imagen** —parte superior, parte media, parte inferior y copias repetidas— buscando letra **imprenta o CURSIVA, en trazo fino o grueso, escrita en sentido horizontal, vertical o diagonal, incluso escrita DIRECTAMENTE ENCIMA del texto impreso** (`F.V`, `F.S`, `Frm`, `ID.TRA`, `TER`, nombre de lotería o columnas de apuestas) con lapicero/marcador/lápiz o sello diciendo `ANULADO`, `ANULADA`, `ANULADOS`, `ANULAR` o `ANULACIÓN`. Si un formulario está cortado o partido en dos pedazos y la palabra `ANULADO`/`ANULAR` aparece en cualquiera de sus mitades o cruzando el corte entre ambas, marca `tiene_marca_anulado = true` para ese formulario. Si hay varios formularios independientes en la misma foto, evalua cada uno (o si la palabra cruza claramente el grupo de tiquetes). Transcribe primero la palabra encontrada en `texto_marca_anulado` (o `""` si no está) y pon `tiene_marca_anulado = true` SOLO si alguna de esas palabras es visible fisicamente dentro de la foto; si no esta escrita sobre el formulario en la foto, pon `tiene_marca_anulado = false` aunque el texto del mensaje de WhatsApp diga "anular" o "anulado".
 
 Responde unicamente con el JSON solicitado."""
 
@@ -196,6 +233,21 @@ def prepare_image_jpeg_bytes(image_path: Path, max_side: int = 2048) -> bytes:
         if max(w, h) > max_side:
             scale = max_side / float(max(w, h))
             img = img.resize((int(w * scale), int(h * scale)), Image.Resampling.LANCZOS)
+        buf = io.BytesIO()
+        img.save(buf, format="JPEG", quality=92)
+        return buf.getvalue()
+
+
+def prepare_mark_check_jpeg_bytes(image_path: Path, max_side: int = 2048) -> bytes:
+    """Genera variante con autocontraste y nitidez para resaltar trazos manuscritos finos sobre impresión."""
+    with Image.open(image_path) as img:
+        img = ImageOps.exif_transpose(img).convert("RGB")
+        w, h = img.size
+        if max(w, h) > max_side:
+            scale = max_side / float(max(w, h))
+            img = img.resize((int(w * scale), int(h * scale)), Image.Resampling.LANCZOS)
+        img = ImageOps.autocontrast(img, cutoff=1)
+        img = ImageEnhance.Sharpness(img).enhance(1.5)
         buf = io.BytesIO()
         img.save(buf, format="JPEG", quality=92)
         return buf.getvalue()
@@ -250,7 +302,8 @@ def _normalize_item(raw: dict, *, es_anulacion: bool, explicacion: str, motor: s
     obs = str(raw.get("observaciones") or "").strip()
     conf = float(raw.get("confianza") or 0.0)
     conf = max(0.0, min(1.0, conf))
-    tiene_marca_anulado = bool(raw.get("tiene_marca_anulado", False))
+    mark_text = str(raw.get("texto_marca_anulado") or "").strip()
+    tiene_marca_anulado = bool(raw.get("tiene_marca_anulado", False)) or _is_positive_anulado_mark_evidence(mark_text)
 
     return ExtractedTicket(
         es_anulacion=es_anulacion,
@@ -465,12 +518,122 @@ def _ordered_models_with_cooldown(primary: str) -> list[str]:
     return available if available else candidates
 
 
+_ANULADO_MARK_CHECK_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "manuscritos_visibles": {
+            "type": "string",
+            "description": (
+                "Lista breve de TODOS los textos escritos a mano o sellos visibles sobre el papel "
+                "(parte superior, centro, parte inferior y textos rayados encima del texto impreso)."
+            ),
+        },
+        "texto_marca_anulado": {
+            "type": "string",
+            "description": (
+                "Texto exacto de la palabra ANULADO, ANULADA, ANULADOS, ANULAR o ANULACION si aparece "
+                "escrita a mano (incluyendo cursiva, trazo fino, diagonal, vertical o encima del texto impreso) "
+                "o sellada sobre el papel. Cadena vacia si no existe."
+            ),
+        },
+        "tiene_marca_anulado": {
+            "type": "boolean",
+            "description": (
+                "true si aparece fisicamente en la foto la palabra ANULADO, ANULADA, ANULADOS, ANULAR o ANULACION "
+                "en cualquier estilo o orientacion (cursiva, diagonal, vertical o encima de impresiones); false si no."
+            ),
+        },
+    },
+    "required": ["manuscritos_visibles", "texto_marca_anulado", "tiene_marca_anulado"],
+}
+
+_ANULADO_MARK_CHECK_PROMPT = """Inspecciona EXCLUSIVAMENTE la imagen adjunta buscando si sobre el formulario o papel fisico aparece escrita a mano (de cualquier forma: letra imprenta o CURSIVA, trazo fino o grueso, horizontal, vertical o diagonal, incluso escrita DIRECTAMENTE ENCIMA del texto impreso como F.V, F.S, Frm, ID.TRA, TER, loteria o columnas de apuestas) o sellada la palabra ANULADO, ANULADA, ANULADOS, ANULAR o ANULACION.
+
+Revisa con especial atencion toda el area del papel (parte superior, parte media, parte inferior y copias repetidas), porque muchas veces escriben "Anulado" en cursiva rapida atravesando lineas impresas con tinta azul o negra.
+Primero transcribe en `manuscritos_visibles` todos los textos manuscritos o rayones con letras que observes sobre la colilla, luego llena `texto_marca_anulado` con la palabra encontrada (o "" si realmente no hay ninguna) y responde `tiene_marca_anulado`."""
+
+
+def _verify_anulado_mark_with_gemini(
+    image_path: Path,
+    *,
+    api_key: str,
+    preferred_model: str,
+) -> tuple[bool, str]:
+    """Segunda verificación visual enfocada en trazos manuscritos finos cuando la pasada 1 no detecta marca."""
+    ordered = _ordered_models_with_cooldown(preferred_model)
+    non_lite = [m for m in ordered if "lite" not in m.lower()]
+    lite = [m for m in ordered if "lite" in m.lower()]
+    candidates = (non_lite + lite)[:2]
+    if not candidates:
+        return (False, "")
+
+    jpeg_bytes = prepare_mark_check_jpeg_bytes(image_path)
+    b64_img = base64.b64encode(jpeg_bytes).decode("ascii")
+    headers = {
+        "x-goog-api-key": api_key,
+        "Content-Type": "application/json",
+        "Api-Revision": "2026-05-20",
+    }
+
+    for candidate_model in candidates:
+        payload = {
+            "model": candidate_model,
+            "store": False,
+            "input": [
+                {"type": "text", "text": _ANULADO_MARK_CHECK_PROMPT},
+                {"type": "image", "data": b64_img, "mime_type": "image/jpeg"},
+            ],
+            "response_format": {
+                "type": "text",
+                "mime_type": "application/json",
+                "schema": _ANULADO_MARK_CHECK_SCHEMA,
+            },
+        }
+        try:
+            resp = requests.post(
+                "https://generativelanguage.googleapis.com/v1beta/interactions",
+                headers=headers,
+                json=payload,
+                timeout=30,
+            )
+        except requests.RequestException as exc:
+            logger.debug("Segunda verificación de marca en %s omitida por red: %s", candidate_model, exc)
+            continue
+
+        if resp.status_code == 200:
+            try:
+                parsed = json.loads(_extract_interaction_text(resp.json()))
+            except Exception as exc:
+                logger.debug("Respuesta no JSON en segunda verificación (%s): %s", candidate_model, exc)
+                return (False, "")
+            if not isinstance(parsed, dict):
+                return (False, "")
+            mark_text = str(parsed.get("texto_marca_anulado") or "").strip()
+            handwritten = str(parsed.get("manuscritos_visibles") or "").strip()
+            found = bool(parsed.get("tiene_marca_anulado", False)) or _is_positive_anulado_mark_evidence(mark_text)
+            evidence = mark_text or handwritten
+            return (found, evidence)
+
+        if resp.status_code in (401, 403):
+            return (False, "")
+        if resp.status_code == 429:
+            cooldown = (
+                _DAILY_QUOTA_COOLDOWN_SECONDS
+                if _is_hard_quota_error(resp.status_code, resp.text)
+                else _RPM_QUOTA_COOLDOWN_SECONDS
+            )
+            _MODEL_COOLDOWN_UNTIL[candidate_model] = time.monotonic() + cooldown
+
+    return (False, "")
+
+
 def extract_batch_with_gemini(
     image_path: Path,
     message_text: str,
     api_key: str,
     model: str = "gemini-4-hydrogen",
     learning_context: str = "",
+    verify_unmarked: bool = True,
 ) -> ExtractedBatch:
     """Usa Gemini API (capa gratuita) vía REST Interactions API con reintentos y modelos de respaldo."""
     jpeg_bytes = prepare_image_jpeg_bytes(image_path)
@@ -521,7 +684,30 @@ def extract_batch_with_gemini(
                 _MODEL_COOLDOWN_UNTIL.pop(candidate_model, None)
                 raw_text = _extract_interaction_text(resp.json())
                 parsed = json.loads(raw_text)
-                return _normalize_batch(parsed, motor=f"gemini:{candidate_model}")
+                batch = _normalize_batch(parsed, motor=f"gemini:{candidate_model}")
+                if (
+                    verify_unmarked
+                    and batch.es_anulacion
+                    and len(batch.formularios) == 1
+                    and batch.formularios[0].serie
+                    and batch.formularios[0].numero
+                    and not batch.formularios[0].tiene_marca_anulado
+                ):
+                    confirmed, evidence = _verify_anulado_mark_with_gemini(
+                        image_path,
+                        api_key=api_key,
+                        preferred_model=candidate_model,
+                    )
+                    if confirmed:
+                        logger.info(
+                            "Segunda verificación visual confirmó marca ANULADO/ANULAR en %s%s (%s).",
+                            batch.formularios[0].serie,
+                            batch.formularios[0].numero,
+                            evidence[:80] or "confirmado",
+                        )
+                        updated_item = batch.formularios[0].model_copy(update={"tiene_marca_anulado": True})
+                        batch = batch.model_copy(update={"formularios": [updated_item]})
+                return batch
 
             if resp.status_code in (401, 403):
                 raise RuntimeError(f"API key de Gemini inválida o sin permiso ({resp.status_code}): {resp.text[:300]}")
@@ -565,6 +751,7 @@ def extract_with_gemini(
     api_key: str,
     model: str = "gemini-4-hydrogen",
     learning_context: str = "",
+    verify_unmarked: bool = True,
 ) -> ExtractedTicket:
     """Compatibilidad: retorna el primer formulario extraído por Gemini."""
     batch = extract_batch_with_gemini(
@@ -573,6 +760,7 @@ def extract_with_gemini(
         api_key=api_key,
         model=model,
         learning_context=learning_context,
+        verify_unmarked=verify_unmarked,
     )
     if not batch.es_anulacion:
         return ExtractedTicket(es_anulacion=False, explicacion=batch.explicacion, motor=batch.motor)
@@ -674,6 +862,7 @@ def extract_tickets_batch(
     gemini_api_key: str = "",
     gemini_model: str = "gemini-4-hydrogen",
     learning_context: str = "",
+    verify_unmarked: bool = True,
 ) -> ExtractedBatch:
     """Extrae 1 o varios formularios usando Gemini (principal) o OCR local (respaldo)."""
     if gemini_api_key:
@@ -684,6 +873,7 @@ def extract_tickets_batch(
                 api_key=gemini_api_key,
                 model=gemini_model,
                 learning_context=learning_context,
+                verify_unmarked=verify_unmarked,
             )
         except Exception as exc:
             logger.warning("Fallo lectura con Gemini (%s); intentando OCR local.", exc)
@@ -703,6 +893,7 @@ def extract_ticket_info(
     gemini_api_key: str = "",
     gemini_model: str = "gemini-4-hydrogen",
     learning_context: str = "",
+    verify_unmarked: bool = True,
 ) -> ExtractedTicket:
     """Compatibilidad: retorna un único `ExtractedTicket`."""
     batch = extract_tickets_batch(
@@ -711,6 +902,7 @@ def extract_ticket_info(
         gemini_api_key=gemini_api_key,
         gemini_model=gemini_model,
         learning_context=learning_context,
+        verify_unmarked=verify_unmarked,
     )
     if not batch.es_anulacion:
         return ExtractedTicket(es_anulacion=False, explicacion=batch.explicacion, motor=batch.motor)
