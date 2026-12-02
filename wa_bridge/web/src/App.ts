@@ -84,7 +84,15 @@ export class DashboardApp {
   async start(): Promise<void> {
     this.theme.init();
     for (const view of this.views.values()) {
-      view.mount();
+      try {
+        view.mount();
+      } catch (err) {
+        console.error(`Error montando vista ${view.tabId}:`, err);
+        this.toast.show(
+          `Error iniciando vista ${view.tabId}: ${err instanceof Error ? err.message : String(err)}`,
+          "err"
+        );
+      }
     }
     this.recordModal.mount();
     this.bindGlobalEvents();
@@ -192,7 +200,13 @@ export class DashboardApp {
     const view = this.views.get(tab);
     if (view) {
       Formatters.byId<HTMLElement>("topbar-title").textContent = view.title;
-      void view.onActivate();
+      Promise.resolve(view.onActivate()).catch((err) => {
+        console.error(`Error activando vista ${tab}:`, err);
+        this.toast.show(
+          `Error cargando ${view.title}: ${err instanceof Error ? err.message : String(err)}`,
+          "err"
+        );
+      });
     }
   }
 

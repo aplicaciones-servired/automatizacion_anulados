@@ -24,6 +24,29 @@ const STATIC_MIME_TYPES = {
 const COOKIE_NAME = 'bot_anulados_session';
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const MAX_LOGS = 300;
+const NO_CACHE_HEADERS = {
+  'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
+  Pragma: 'no-cache',
+  Expires: '0',
+  'CDN-Cache-Control': 'no-store',
+  'Cloudflare-CDN-Cache-Control': 'no-store',
+};
+
+function getAssetVersion() {
+  try {
+    const appStat = fs.statSync(path.join(PUBLIC_DIR, 'js', 'App.js'));
+    return String(Math.floor(appStat.mtimeMs));
+  } catch {
+    return String(Date.now());
+  }
+}
+
+function rewriteJsImports(source, version) {
+  return String(source || '').replace(
+    /(\bfrom\s+["'])(\.\.?\/[^"'?]+\.m?js)(["'])/g,
+    `$1$2?v=${version}$3`
+  );
+}
 
 function serveStaticAsset(res, pathname) {
   const rel = pathname.replace(/^\/+/, '');
@@ -41,9 +64,19 @@ function serveStaticAsset(res, pathname) {
   }
   const ext = path.extname(resolved).toLowerCase();
   const mimeType = STATIC_MIME_TYPES[ext] || 'application/octet-stream';
+  if (ext === '.js' || ext === '.mjs') {
+    const version = getAssetVersion();
+    const content = rewriteJsImports(fs.readFileSync(resolved, 'utf8'), version);
+    res.writeHead(200, {
+      'Content-Type': mimeType,
+      ...NO_CACHE_HEADERS,
+    });
+    res.end(content);
+    return;
+  }
   res.writeHead(200, {
     'Content-Type': mimeType,
-    'Cache-Control': 'no-store',
+    ...NO_CACHE_HEADERS,
   });
   fs.createReadStream(resolved).pipe(res);
 }
@@ -311,10 +344,14 @@ function createDashboardServer({ config, worker, getBotState, actions }) {
           res.end('Interfaz web no encontrada.');
           return;
         }
-        const html = fs.readFileSync(PUBLIC_INDEX_PATH, 'utf8');
+        const version = getAssetVersion();
+        const html = fs
+          .readFileSync(PUBLIC_INDEX_PATH, 'utf8')
+          .replace(/(href="\/css\/[^"?]+\.css)"/g, `$1?v=${version}"`)
+          .replace(/(src="\/js\/main\.js)"/g, `$1?v=${version}"`);
         res.writeHead(200, {
           'Content-Type': 'text/html; charset=utf-8',
-          'Cache-Control': 'no-store',
+          ...NO_CACHE_HEADERS,
         });
         res.end(html);
         return;
@@ -825,4 +862,5 @@ module.exports = {
   createDashboardServer,
   generateQrSvg,
   getAccessUrls,
+  rewriteJsImports,
 };
