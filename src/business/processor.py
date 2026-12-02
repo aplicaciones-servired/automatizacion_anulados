@@ -22,7 +22,8 @@ logger = logging.getLogger(__name__)
 
 def format_whatsapp_reply(outcome: ProcessOutcome) -> str:
     """Construye el mensaje exacto que el bot responde citando al usuario en WhatsApp."""
-    if outcome.estado in {"IGNORADO", "DUPLICADO"}:
+    # Los errores técnicos (Gemini/BD/backend) no se envían al grupo; quedan en log [python], BD y alerta privada.
+    if outcome.estado in {"IGNORADO", "DUPLICADO", "ERROR"}:
         return ""
     form_code = f"{outcome.serie}{outcome.numero}" if outcome.serie or outcome.numero else "No identificado"
     valor_txt = f"${int(outcome.valor):,}".replace(",", ".") if outcome.valor is not None else "N/D"
@@ -65,16 +66,12 @@ def format_whatsapp_reply(outcome: ProcessOutcome) -> str:
             f"• *Formulario:* {form_code}\n"
             f"• *Detalle:* {outcome.detalle}"
         )
-    return (
-        "❌ *ERROR PROCESANDO SOLICITUD*\n"
-        f"• *Empresa:* {outcome.empresa}\n"
-        f"• *Detalle:* {outcome.detalle}"
-    )
+    return ""
 
 
 def format_batch_whatsapp_reply(outcomes: list[ProcessOutcome]) -> str:
     """Consolida la respuesta para 1 o varios formularios en el mismo mensaje."""
-    visible = [o for o in outcomes if o.estado not in {"IGNORADO", "DUPLICADO"} and o.reply_text]
+    visible = [o for o in outcomes if o.estado not in {"IGNORADO", "DUPLICADO", "ERROR"} and o.reply_text]
     if not visible:
         return ""
     if len(visible) == 1:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import tempfile
 import unittest
 from datetime import datetime
@@ -26,6 +27,12 @@ from src.extraction.vision import (
     reset_gemini_model_cooldowns,
 )
 from src.transport.whatsapp_bot import QueuedPhoto
+
+
+def _load_isolated_settings(base_dir: Path) -> Settings:
+    with patch.dict(os.environ, {}, clear=True):
+        return Settings.load(base_dir)
+
 
 SAMPLE_OPEN_SEARCH_HTML = """
 <div class="ca-card">
@@ -595,7 +602,7 @@ class VisionFailoverTests(unittest.TestCase):
 class NonAnnulmentIgnoreTests(unittest.TestCase):
     def test_ignores_lottery_devolucion_text_without_reply(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            settings = Settings.load(Path(tmp))
+            settings = _load_isolated_settings(Path(tmp))
             client = MagicMock()
             storage = AuditStorage(Path(tmp) / "test.db")
             proc = AnnulmentProcessor(settings=settings, client=client, storage=storage)
@@ -614,7 +621,7 @@ class NonAnnulmentIgnoreTests(unittest.TestCase):
 
     def test_ignores_when_vision_marks_es_anulacion_false(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            settings = Settings.load(Path(tmp))
+            settings = _load_isolated_settings(Path(tmp))
             client = MagicMock()
             storage = AuditStorage(Path(tmp) / "test.db")
             proc = AnnulmentProcessor(settings=settings, client=client, storage=storage)
@@ -635,7 +642,7 @@ class NonAnnulmentIgnoreTests(unittest.TestCase):
 class MultiTicketBatchTests(unittest.TestCase):
     def test_process_message_handles_two_tickets_in_one_photo(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            settings = Settings.load(Path(tmp))
+            settings = _load_isolated_settings(Path(tmp))
             client = MagicMock()
             client.buscar_formulario.side_effect = [
                 LookupResult(
@@ -716,7 +723,7 @@ class MultiTicketBatchTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / ".env").write_text("DRY_RUN=false\nREQUIRE_ANULADO_MARK=true\n", encoding="utf-8")
-            settings = Settings.load(root)
+            settings = _load_isolated_settings(root)
             client = MagicMock()
             client.buscar_formulario.side_effect = [
                 LookupResult(
@@ -853,7 +860,7 @@ class PuntosVentaCatalogTests(unittest.TestCase):
         csv_path = Path(__file__).resolve().parent.parent / "catalogos" / "puntos_venta.csv"
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
-            settings = Settings.load(tmp_path)
+            settings = _load_isolated_settings(tmp_path)
             object.__setattr__(settings, "puntos_venta_path", csv_path)
             object.__setattr__(settings, "dry_run", False)
 
@@ -908,7 +915,7 @@ class PuntosVentaCatalogTests(unittest.TestCase):
         csv_path = Path(__file__).resolve().parent.parent / "catalogos" / "puntos_venta.csv"
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
-            settings = Settings.load(tmp_path)
+            settings = _load_isolated_settings(tmp_path)
             object.__setattr__(settings, "puntos_venta_path", csv_path)
             object.__setattr__(settings, "dry_run", False)
 
@@ -1107,7 +1114,7 @@ class DirectDBBackendTests(unittest.TestCase):
         csv_path = Path(__file__).resolve().parent.parent / "catalogos" / "puntos_venta.csv"
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
-            settings = Settings.load(tmp_path)
+            settings = _load_isolated_settings(tmp_path)
             object.__setattr__(settings, "puntos_venta_path", csv_path)
             object.__setattr__(settings, "dry_run", False)
 
@@ -1248,7 +1255,7 @@ class AlertNotificationTests(unittest.TestCase):
     def test_already_annulled_is_silent_on_whatsapp_and_logged_only(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
-            settings = Settings.load(tmp_path)
+            settings = _load_isolated_settings(tmp_path)
             object.__setattr__(settings, "dry_run", False)
 
             client = MagicMock()
@@ -1293,6 +1300,50 @@ class AlertNotificationTests(unittest.TestCase):
             self.assertEqual(outcome.reply_text, "")
             self.assertEqual(format_alert_message([outcome], grupo="ANULADOS JAMUNDÍ", remitente="María"), "")
             client.registrar_anulacion.assert_not_called()
+
+    def test_technical_error_is_silent_in_group_and_logged_only(self) -> None:
+        err_outcome = ProcessOutcome(
+            estado="ERROR",
+            zona="39628",
+            empresa="SERVIRED",
+            detalle="Error Gemini API en todos los modelos (5): gemini-3.5-flash-lite (503): high demand",
+        )
+        self.assertEqual(format_whatsapp_reply(err_outcome), "")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            settings = _load_isolated_settings(tmp_path)
+            foto = tmp_path / "err.jpg"
+            Image.new("RGB", (20, 20), color="white").save(foto)
+
+            storage = AuditStorage(tmp_path / "err.db")
+            proc = AnnulmentProcessor(settings=settings, client=MagicMock(), storage=storage)
+
+            with patch(
+                "src.business.processor.extract_tickets_batch",
+                side_effect=RuntimeError(
+                    "Error Gemini API en todos los modelos (5): gemini-3.5-flash-lite (503): high demand"
+                ),
+            ):
+                outcomes, reply_text = proc.process_message(
+                    zona="39628",
+                    grupo="ANULADOS SERVIRED",
+                    remitente="María",
+                    texto_mensaje="anular",
+                    foto_path=foto,
+                    wa_message_id="err-gemini-503",
+                )
+
+            self.assertEqual(len(outcomes), 1)
+            self.assertEqual(outcomes[0].estado, "ERROR")
+            self.assertEqual(outcomes[0].reply_text, "")
+            self.assertEqual(reply_text, "")
+            self.assertIn("503", outcomes[0].detalle)
+            self.assertEqual(storage.list_solicitudes(estado="ERROR")["total"], 1)
+
+            alert = format_alert_message(outcomes, grupo="ANULADOS SERVIRED", remitente="María")
+            self.assertIn("ERROR", alert)
+            self.assertIn("503", alert)
 
 
 class BridgeWorkerTests(unittest.TestCase):
@@ -1480,7 +1531,7 @@ class LearningMemoryTests(unittest.TestCase):
         csv_path = Path(__file__).resolve().parent.parent / "catalogos" / "puntos_venta.csv"
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
-            settings = Settings.load(tmp_path)
+            settings = _load_isolated_settings(tmp_path)
             object.__setattr__(settings, "puntos_venta_path", csv_path)
             object.__setattr__(settings, "dry_run", False)
 
@@ -2036,7 +2087,7 @@ class PendingQueueAndManualRecoveryTests(unittest.TestCase):
                 "DRY_RUN=false\nREQUIRE_PRICE_MATCH=true\nBACKEND_MODE=db\n",
                 encoding="utf-8",
             )
-            settings = Settings.load(root)
+            settings = _load_isolated_settings(root)
             storage = AuditStorage(root / "bot.db")
             client = MagicMock()
             client.buscar_formulario.return_value = self._make_lookup()
@@ -2114,7 +2165,7 @@ class PendingQueueAndManualRecoveryTests(unittest.TestCase):
                 "DRY_RUN=false\nREQUIRE_PRICE_MATCH=true\nPRICE_TOLERANCE_COP=0\nBACKEND_MODE=db\n",
                 encoding="utf-8",
             )
-            settings = Settings.load(root)
+            settings = _load_isolated_settings(root)
             storage = AuditStorage(root / "bot.db")
             client = MagicMock()
             client.buscar_formulario.return_value = self._make_lookup(valor=4000.0)
@@ -2203,7 +2254,7 @@ class PendingQueueAndManualRecoveryTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            settings = Settings.load(root)
+            settings = _load_isolated_settings(root)
             storage = AuditStorage(root / "daily.db")
             processor = AnnulmentProcessor(settings=settings, client=MagicMock(), storage=storage)
 
@@ -2267,7 +2318,7 @@ class PendingQueueAndManualRecoveryTests(unittest.TestCase):
                 "DASHBOARD_PASSWORD=oldpass\n",
                 encoding="utf-8",
             )
-            base_settings = Settings.load(root)
+            base_settings = _load_isolated_settings(root)
             storage = AuditStorage(root / "cfg.db")
             client = MagicMock()
             client.bot_user_label = base_settings.bot_db_user_label
@@ -2314,7 +2365,7 @@ class PendingQueueAndManualRecoveryTests(unittest.TestCase):
             self.assertEqual(processor.settings.dashboard_password, "oldpass")
 
             # Simular reinicio cargando .env original y aplicando overrides guardados en SQLite
-            restarted = storage.apply_settings_overrides(Settings.load(root))
+            restarted = storage.apply_settings_overrides(_load_isolated_settings(root))
             restarted_cfg = build_ready_config(restarted)
             self.assertFalse(restarted_cfg["dry_run"])
             self.assertEqual(restarted_cfg["gemini_model"], "gemini-3.8-flash")
@@ -2358,7 +2409,7 @@ class PendingQueueAndManualRecoveryTests(unittest.TestCase):
                 "zona,codigo_pdv,nombre_pdv\n39628,44027,CARBONERO NUEVO\n",
                 encoding="utf-8",
             )
-            settings = Settings.load(root)
+            settings = _load_isolated_settings(root)
             storage = AuditStorage(root / "pdv.db")
             processor = AnnulmentProcessor(settings=settings, client=MagicMock(), storage=storage)
 
