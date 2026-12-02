@@ -176,7 +176,10 @@ def validate_ticket_for_annulment(
         return ValidationResult(
             ok=False,
             status_on_fail="RECHAZADO",
-            reason=f"El formulario {serie}{numero} no existe, su sorteo ya venció o no pertenece a la zona seleccionada.",
+            reason=(
+                f"El formulario {serie}{numero} no existe, su sorteo ya venció o no pertenece a la zona seleccionada. "
+                "Por favor rectifique la serie o envíe una foto donde se vea la información clara."
+            ),
         )
 
     if lookup.closed:

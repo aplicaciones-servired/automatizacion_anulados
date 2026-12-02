@@ -416,6 +416,35 @@ class RulesTests(unittest.TestCase):
             )
             self.assertTrue(res_bypass.ok)
 
+    def test_not_found_rejection_asks_to_rectify_series_or_send_clear_photo(self) -> None:
+        ticket = ExtractedTicket(
+            tiene_marca_anulado=True,
+            serie="G1M",
+            numero="0005609371",
+            motivo="MAL IMPRESO",
+            nota="Impresion incompleta (termino de rollo)",
+            valor_foto=4000,
+            confianza=0.95,
+        )
+        not_found_lookup = LookupResult(
+            found=False,
+            not_found=True,
+            zona="39627",
+            serie="G1M",
+            numero="0005609371",
+        )
+        res = validate_ticket_for_annulment(
+            ticket,
+            not_found_lookup,
+            zona="39627",
+            now=self.before_close,
+        )
+        self.assertFalse(res.ok)
+        self.assertEqual(res.status_on_fail, "RECHAZADO")
+        self.assertIn("G1M0005609371", res.reason)
+        self.assertIn("rectifique la serie", res.reason)
+        self.assertIn("foto donde se vea la información clara", res.reason)
+
 
 class StorageAndHeuristicsTests(unittest.TestCase):
     def test_storage_deduplication(self) -> None:
