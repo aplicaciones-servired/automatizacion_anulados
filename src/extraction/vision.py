@@ -153,7 +153,8 @@ Reglas de lectura de la foto:
    - En tiquetes de terminal movil / Quincenazo (`QZO`) / Dominguero (`4DM`) / chance serie `100` o `200`: la serie real del formulario es el **`Id:` numerico de 13 digitos** ubicado justo debajo de `V:<cedula>`, el cual empieza por **`100`** o **`200`** (ej. `Id:2000238463620` -> `serie = "200"`, `numero = "0238463620"`; `Id:1000633507833` -> `serie = "100"`, `numero = "0633507833"`; `Id:1000809743506` -> `serie = "100"`, `numero = "0809743506"`).
    - **CRITICO — NUNCA devuelvas `MYS`**: `Frm:MYS...` (ej. `Frm:MYS0035618508`, `Frm:MYS0054126942`, `Frm:MYS0070743536`) es unicamente el **consecutivo**, NO la serie del formulario. Tampoco confundas el segundo `Id:` hexadecimal despues de `F.Sor:` (ej. `Id:84512A42B6C8`, `Id:15A3630C242D`), ni `ID.TRA:`, `COD.SEG:`, `V:<cedula>`, `Ag:<pdv>`, `C:76892` ni `Ter:`. En tiquetes moviles `V:` es la cedula del vendedor (`cedula_foto`).
    - En notas manuscritas (`NO IMPRESO`): la asesora escribe `Id: G1S-0004957196`, `G1M-0005309967`, `2000238463620`, `1000633507833`, etc. En letra manuscrita `G` puede parecer `6` y `1` puede parecer trazado inclinado o `I`; los prefijos validos de `serie` son UNICAMENTE `G1S`, `G1M`, `100` o `200` seguidos de 10 digitos.
-   - **MULTIPLES FORMULARIOS EN UNA FOTO**: Si en la misma foto hay varios formularios (por ejemplo 2, 4, 6 o mas colillas acomodadas en cuadricula o fila, como lotes de Quincenazos o Domingueros, incluso con "ANULADO" rayado encima), devuelve **un objeto en `formularios` por cada colilla visible**, leyendo el `Id:100...` / `Id:200...` / `ID:` de cada una, su `valor_foto` individual (ej. `Tot$4000`/`QZO 4000` -> `4000`, `Tot$2000`/`4DM 2000` -> `2000`, `valor 2400` -> `2400`, `5.000 c/u` -> `5000`), `cedula_foto`, `motivo`, `nota` y `observaciones`. Si en algun tiquete particular el rayado tapa un digito del `Id:` o el precio, pon `confianza` menor a 0.50 SOLO en ese tiquete y lee con normalidad los demas tiquetes nítidos.
+   - **MULTIPLES FORMULARIOS EN UNA FOTO**: Si en la misma foto hay varios formularios independientes (por ejemplo 2, 4, 6 o mas colillas completas acomodadas en cuadricula o fila, como lotes de Quincenazos o Domingueros, incluso con "ANULADO" rayado encima), devuelve **un objeto en `formularios` por cada colilla visible**, leyendo el `Id:100...` / `Id:200...` / `ID:` de cada una, su `valor_foto` individual (ej. `Tot$4000`/`QZO 4000` -> `4000`, `Tot$2000`/`4DM 2000` -> `2000`, `valor 2400` -> `2400`, `5.000 c/u` -> `5000`), `cedula_foto`, `motivo`, `nota` y `observaciones`. Si en algun tiquete particular el rayado tapa un digito del `Id:` o el precio, pon `confianza` menor a 0.50 SOLO en ese tiquete y lee con normalidad los demas tiquetes nítidos.
+   - **UN SOLO FORMULARIO CORTADO O PARTIDO EN DOS PEDAZOS**: Cuando se acaba el rollo o el tiquete se rompe/corta en dos mitades puestas una debajo o al lado de la otra (por ejemplo, la parte superior con `V:`, `ID: G1S/G1M/100/200`, `F.V:`, `ID.TRA:` y la parte inferior con `Frm: MYS...`, `TER:`, las apuestas, `Total$...`, sin un segundo `ID:` de serie propio), **NO son dos formularios sino UNO SOLO**. Devuelve un único objeto en `formularios` combinando los datos de ambas mitades (la serie/número de la parte superior junto con el valor, lotería y la marca `ANULADO`/`ANULAR` que aparezca en cualquiera de las dos partes o cruzando el corte). Solo devuelve 2 o más elementos cuando existan 2 o más colillas independientes con su propio encabezado o nota manuscrita independiente.
 2. Lee con total precision el **precio/valor** (`TOTAL $9,000` -> `9000`, `Tot$4000` / `QZO 4000` -> `4000`, `Tot$2000` / `4DM 2000` -> `2000`, `valor 2400` -> `2400`, `Total$1,680` -> `1680`, `valor: $ 2380` -> `2380`, `Valor: 5.000 c/u` -> `5000`) y la cedula (`V:700534187`, `V:1002987941`, `V:1032386540`, `1.059.238.467`, `CC 1243138673`, etc.), ya que el sistema validara que serie y precio coincidan exactamente antes de anular.
 3. Clasifica `motivo` y `nota` combinando la foto y el texto del mensaje:
    - Si dice `No imprimio` (escrito a mano en papel en blanco con los datos escritos o por mensaje):
@@ -173,7 +174,7 @@ Reglas de lectura de la foto:
      motivo = `BIEN IMPRESO`, y nota = `Error en la loteria` o `Error en el valor del formulario` o `Error en el numero de serie` segun corresponda.
 4. Si un dato es dudoso o ilegible, o si el texto de WhatsApp indica una serie o un precio distinto al visible en la foto, NO lo inventes: pon `confianza` menor a 0.50 y explicalo en `explicacion`.
 5. Si en la foto (manuscrito) o en el texto de WhatsApp aparece el nombre o numero del punto de venta (ej. 'Portal Jamundi 2', 'Carbonero', 'Punto 88', 'Pto 27', 'Terranova 3'), escribelo tal cual en `punto_venta_foto` (sin incluir el nombre del vendedor ni la cedula). Si no aparece, deja cadena vacia.
-6. **MARCA OBLIGATORIA "ANULADO" / "ANULAR" EN LA FOTO (`tiene_marca_anulado`)**: Revisa con mucho cuidado toda la **imagen** (incluyendo texto escrito a mano en sentido **vertical, girado de abajo hacia arriba / arriba hacia abajo, o diagonal, incluso superpuesto encima de los numeros o columnas impresas**) buscando si sobre cada formulario o nota manuscrita aparece escrita, marcada con lapicero/marcador/lapiz o sellada la palabra `ANULADO`, `ANULADA`, `ANULADOS`, `ANULAR` o `ANULACIÓN`. Si hay varios formularios en la misma foto, evalua cada uno (o si la palabra cruza claramente el grupo de tiquetes). Pon `tiene_marca_anulado = true` SOLO si alguna de esas palabras es visible fisicamente dentro de la foto; si no esta escrita sobre el formulario en la foto, pon `tiene_marca_anulado = false` aunque el texto del mensaje de WhatsApp diga "anular" o "anulado".
+6. **MARCA OBLIGATORIA "ANULADO" / "ANULAR" EN LA FOTO (`tiene_marca_anulado`)**: Revisa con mucho cuidado toda la **imagen** (incluyendo texto escrito a mano en sentido **vertical, girado de abajo hacia arriba / arriba hacia abajo, o diagonal, incluso superpuesto encima de los numeros o columnas impresas**) buscando si sobre cada formulario o nota manuscrita aparece escrita, marcada con lapicero/marcador/lapiz o sellada la palabra `ANULADO`, `ANULADA`, `ANULADOS`, `ANULAR` o `ANULACIÓN`. Si un formulario está cortado o partido en dos pedazos y la palabra `ANULADO`/`ANULAR` aparece en cualquiera de sus mitades o cruzando el corte entre ambas, marca `tiene_marca_anulado = true` para ese formulario. Si hay varios formularios independientes en la misma foto, evalua cada uno (o si la palabra cruza claramente el grupo de tiquetes). Pon `tiene_marca_anulado = true` SOLO si alguna de esas palabras es visible fisicamente dentro de la foto; si no esta escrita sobre el formulario en la foto, pon `tiene_marca_anulado = false` aunque el texto del mensaje de WhatsApp diga "anular" o "anulado".
 
 Responde unicamente con el JSON solicitado."""
 
@@ -269,6 +270,105 @@ def _normalize_item(raw: dict, *, es_anulacion: bool, explicacion: str, motor: s
     )
 
 
+_SPLIT_NOTAS = {
+    "Impresion incompleta (termino de rollo)",
+    "Formulario cortado o danado",
+}
+_SPLIT_KEYWORDS = (
+    "rollo",
+    "cortad",
+    "partid",
+    "mitad",
+    "pedaz",
+    "fragment",
+    "dos partes",
+    "2 partes",
+    "mismo formulario",
+    "mismo tiquete",
+    "misma colilla",
+)
+
+
+def _merge_split_ticket_fragments(
+    items: list[ExtractedTicket],
+    raw_items: list[dict],
+    explicacion: str,
+) -> list[ExtractedTicket]:
+    """Fusiona dos mitades de un mismo tiquete cortado si el OCR/VLM las separó en 2 entradas."""
+    if len(items) != 2 or len(raw_items) != 2:
+        return items
+
+    first_ok = bool(items[0].serie and items[0].numero)
+    second_ok = bool(items[1].serie and items[1].numero)
+    if first_ok and not items[1].serie:
+        id_idx, frag_idx = 0, 1
+    elif second_ok and not items[0].serie:
+        id_idx, frag_idx = 1, 0
+    else:
+        return items
+
+    identified = items[id_idx]
+    fragment = items[frag_idx]
+    raw_frag = raw_items[frag_idx]
+    raw_serie_fragment = str(raw_frag.get("serie") or "").strip().upper().replace("-", "")
+
+    # Si el segundo elemento trae un número propio distinto y no proviene de Frm:MYS, puede ser otro tiquete real.
+    if fragment.numero and raw_serie_fragment != "MYS" and fragment.numero != identified.numero:
+        return items
+
+    if (
+        identified.valor_foto is not None
+        and fragment.valor_foto is not None
+        and identified.valor_foto != fragment.valor_foto
+    ):
+        return items
+
+    if identified.cedula_foto and fragment.cedula_foto:
+        if (
+            identified.cedula_foto not in fragment.cedula_foto
+            and fragment.cedula_foto not in identified.cedula_foto
+        ):
+            return items
+
+    combined_text = (
+        f"{identified.observaciones} {fragment.observaciones} "
+        f"{identified.explicacion} {fragment.explicacion} {explicacion}"
+    ).lower()
+    has_positive_signal = any(
+        (
+            raw_serie_fragment == "MYS",
+            not identified.tiene_marca_anulado and fragment.tiene_marca_anulado,
+            identified.valor_foto is None and fragment.valor_foto is not None,
+            identified.loteria_foto is None and fragment.loteria_foto is not None,
+            identified.nota in _SPLIT_NOTAS or fragment.nota in _SPLIT_NOTAS,
+            any(kw in combined_text for kw in _SPLIT_KEYWORDS),
+        )
+    )
+    if not has_positive_signal:
+        return items
+
+    merged = identified.model_copy(
+        update={
+            "tiene_marca_anulado": identified.tiene_marca_anulado or fragment.tiene_marca_anulado,
+            "valor_foto": identified.valor_foto or fragment.valor_foto,
+            "motivo": identified.motivo or fragment.motivo,
+            "nota": identified.nota or fragment.nota,
+            "observaciones": identified.observaciones or fragment.observaciones,
+            "cedula_foto": identified.cedula_foto or fragment.cedula_foto,
+            "loteria_foto": identified.loteria_foto or fragment.loteria_foto,
+            "punto_venta_foto": identified.punto_venta_foto or fragment.punto_venta_foto,
+        }
+    )
+    logger.info(
+        "Fragmento complementario fusionado en formulario único %s%s (marca_anulado=%s, valor=%s).",
+        merged.serie,
+        merged.numero,
+        merged.tiene_marca_anulado,
+        merged.valor_foto,
+    )
+    return [merged]
+
+
 def _normalize_batch(raw: dict, motor: str) -> ExtractedBatch:
     es_anulacion = bool(raw.get("es_anulacion", True))
     explicacion = str(raw.get("explicacion") or "").strip()
@@ -281,11 +381,12 @@ def _normalize_batch(raw: dict, motor: str) -> ExtractedBatch:
         else:
             raw_items = []
 
+    dict_raw_items = [item for item in raw_items if isinstance(item, dict)]
     items = [
         _normalize_item(item, es_anulacion=es_anulacion, explicacion=explicacion, motor=motor)
-        for item in raw_items
-        if isinstance(item, dict)
+        for item in dict_raw_items
     ]
+    items = _merge_split_ticket_fragments(items, dict_raw_items, explicacion)
     return ExtractedBatch(
         es_anulacion=es_anulacion,
         explicacion=explicacion,

@@ -1849,6 +1849,169 @@ class QuincenazoDomingueroAndSerie100200Tests(unittest.TestCase):
         self.assertIn("ANULAR", _GEMINI_PROMPT)
         self.assertIn("vertical", _GEMINI_PROMPT)
 
+    def test_normalize_batch_merges_torn_ticket_halves_and_preserves_anulado_mark(self) -> None:
+        from src.extraction.vision import _normalize_batch
+
+        # Caso 1: formulario partido por fin de rollo (arriba serie, abajo marca ANULADO + CHOMI)
+        torn = _normalize_batch(
+            {
+                "es_anulacion": True,
+                "explicacion": "Se termino el rollo",
+                "formularios": [
+                    {
+                        "serie": "G1M",
+                        "numero": "0005676142",
+                        "motivo": "MAL IMPRESO",
+                        "nota": "Impresion incompleta (termino de rollo)",
+                        "observaciones": "SE TERMINO EL ROLLO",
+                        "valor_foto": 4000,
+                        "cedula_foto": "1082747233",
+                        "loteria_foto": "",
+                        "punto_venta_foto": "P-58 UIDES",
+                        "confianza": 0.92,
+                        "tiene_marca_anulado": False,
+                    },
+                    {
+                        "serie": "",
+                        "numero": "",
+                        "motivo": "MAL IMPRESO",
+                        "nota": "Otros",
+                        "observaciones": "ANULADO",
+                        "valor_foto": 4000,
+                        "cedula_foto": "",
+                        "loteria_foto": "CHOMI",
+                        "punto_venta_foto": "",
+                        "confianza": 0.50,
+                        "tiene_marca_anulado": True,
+                    },
+                ],
+            },
+            motor="gemini:test",
+        )
+        self.assertEqual(len(torn.formularios), 1)
+        self.assertEqual(torn.formularios[0].serie, "G1M")
+        self.assertEqual(torn.formularios[0].numero, "0005676142")
+        self.assertTrue(torn.formularios[0].tiene_marca_anulado)
+        self.assertEqual(torn.formularios[0].valor_foto, 4000)
+        self.assertEqual(torn.formularios[0].loteria_foto, "CHOMI")
+
+        # Caso 2: mitad inferior leída con consecutivo Frm:MYS y valor en esa mitad
+        torn_mys = _normalize_batch(
+            {
+                "es_anulacion": True,
+                "explicacion": "Colilla partida",
+                "formularios": [
+                    {
+                        "serie": "G1M",
+                        "numero": "0005676142",
+                        "motivo": "MAL IMPRESO",
+                        "nota": "Impresion incompleta (termino de rollo)",
+                        "observaciones": "SE TERMINO EL ROLLO",
+                        "valor_foto": 0,
+                        "cedula_foto": "1082747233",
+                        "loteria_foto": "",
+                        "punto_venta_foto": "",
+                        "confianza": 0.88,
+                        "tiene_marca_anulado": False,
+                    },
+                    {
+                        "serie": "MYS",
+                        "numero": "0027215811",
+                        "motivo": "MAL IMPRESO",
+                        "nota": "Otros",
+                        "observaciones": "",
+                        "valor_foto": 4000,
+                        "cedula_foto": "",
+                        "loteria_foto": "CHOMI",
+                        "punto_venta_foto": "",
+                        "confianza": 0.45,
+                        "tiene_marca_anulado": True,
+                    },
+                ],
+            },
+            motor="gemini:test",
+        )
+        self.assertEqual(len(torn_mys.formularios), 1)
+        self.assertEqual(torn_mys.formularios[0].serie, "G1M")
+        self.assertEqual(torn_mys.formularios[0].numero, "0005676142")
+        self.assertEqual(torn_mys.formularios[0].valor_foto, 4000)
+        self.assertTrue(torn_mys.formularios[0].tiene_marca_anulado)
+
+        # Caso 3: dos colillas distintas (la segunda borrosa/sin serie) NO deben fusionarse
+        two_real_diff_price = _normalize_batch(
+            {
+                "es_anulacion": True,
+                "explicacion": "Dos quincenazos, el segundo borroso",
+                "formularios": [
+                    {
+                        "serie": "G1M",
+                        "numero": "0001111111",
+                        "motivo": "PROMOCIONAL",
+                        "nota": "Otros",
+                        "observaciones": "ANULADO",
+                        "valor_foto": 4000,
+                        "cedula_foto": "1082747233",
+                        "loteria_foto": "QZO",
+                        "punto_venta_foto": "",
+                        "confianza": 0.95,
+                        "tiene_marca_anulado": True,
+                    },
+                    {
+                        "serie": "",
+                        "numero": "",
+                        "motivo": "PROMOCIONAL",
+                        "nota": "Serie ilegible",
+                        "observaciones": "BORROSO",
+                        "valor_foto": 2000,
+                        "cedula_foto": "",
+                        "loteria_foto": "4DM",
+                        "punto_venta_foto": "",
+                        "confianza": 0.40,
+                        "tiene_marca_anulado": True,
+                    },
+                ],
+            },
+            motor="gemini:test",
+        )
+        self.assertEqual(len(two_real_diff_price.formularios), 2)
+
+        two_real_same_price = _normalize_batch(
+            {
+                "es_anulacion": True,
+                "explicacion": "Dos colillas en fila",
+                "formularios": [
+                    {
+                        "serie": "G1M",
+                        "numero": "0001111111",
+                        "motivo": "PROMOCIONAL",
+                        "nota": "Otros",
+                        "observaciones": "ANULADO",
+                        "valor_foto": 4000,
+                        "cedula_foto": "1082747233",
+                        "loteria_foto": "QZO",
+                        "punto_venta_foto": "",
+                        "confianza": 0.95,
+                        "tiene_marca_anulado": True,
+                    },
+                    {
+                        "serie": "",
+                        "numero": "",
+                        "motivo": "PROMOCIONAL",
+                        "nota": "Serie ilegible",
+                        "observaciones": "TACHADO",
+                        "valor_foto": 4000,
+                        "cedula_foto": "",
+                        "loteria_foto": "QZO",
+                        "punto_venta_foto": "",
+                        "confianza": 0.40,
+                        "tiene_marca_anulado": True,
+                    },
+                ],
+            },
+            motor="gemini:test",
+        )
+        self.assertEqual(len(two_real_same_price.formularios), 2)
+
     def test_infer_motivo_and_non_annulment_guards_for_promo(self) -> None:
         from src.business.processor import _is_non_annulment_text
 
