@@ -86,6 +86,10 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></svg>
             <span class="nav-label">Panel y QR</span>
           </button>
+          <button class="nav-btn" data-tab="daily">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+            <span class="nav-label">Resumen diario</span>
+          </button>
           <button class="nav-btn" data-tab="charts">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
             <span class="nav-label">Gráficas</span>
@@ -129,14 +133,14 @@
             <span id="queue-pill" class="pill pill-info">Cola: 0</span>
           </div>
 
-          <div class="grid-5">
+          <div class="grid-4">
             <div class="kpi-card">
               <div class="kpi-top">
                 <span class="kpi-label">Anulados hoy</span>
                 <span class="kpi-icon ok">✓</span>
               </div>
               <div id="kpi-today-anulados" class="kpi-val">0</div>
-              <div id="kpi-today-valor" class="kpi-sub">Tasa éxito: 0% · 0 recibidas</div>
+              <div id="kpi-today-valor" class="kpi-sub">$ 0 · Tasa éxito: 0%</div>
             </div>
             <div class="kpi-card">
               <div class="kpi-top">
@@ -153,14 +157,6 @@
               </div>
               <div id="kpi-total" class="kpi-val">0</div>
               <div id="kpi-total-anulados" class="kpi-sub">0 anulados acumulados</div>
-            </div>
-            <div class="kpi-card">
-              <div class="kpi-top">
-                <span class="kpi-label">Valor anulado hoy</span>
-                <span class="kpi-icon ok">$</span>
-              </div>
-              <div id="kpi-valor-hoy" class="kpi-val">$ 0</div>
-              <div id="kpi-valor-hoy-zona" class="kpi-sub">SERVIRED: $ 0 · MULTIRED: $ 0</div>
             </div>
             <div class="kpi-card">
               <div class="kpi-top">
@@ -213,6 +209,153 @@
                   <tbody id="recent-tbody"></tbody>
                 </table>
               </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB: RESUMEN DIARIO -->
+        <section id="tab-daily" class="tab-section stack hidden">
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h3 class="card-title">Resumen y valor anulado por día</h3>
+                <div class="muted" style="font-size: 12px; margin-top: 3px;">
+                  Consulta el valor anulado, cantidad de formularios, motivos y solicitudes de un día específico o rango de fechas.
+                </div>
+              </div>
+              <div class="toolbar">
+                <button id="btn-daily-export-csv" class="btn btn-sm btn-ok">Exportar CSV</button>
+              </div>
+            </div>
+
+            <div class="chip-row" id="daily-presets" style="margin-bottom: 12px;">
+              <button class="chip active" data-daily-preset="today">Hoy</button>
+              <button class="chip" data-daily-preset="yesterday">Ayer</button>
+              <button class="chip" data-daily-preset="7d">Últimos 7 días</button>
+              <button class="chip" data-daily-preset="30d">Últimos 30 días</button>
+              <button class="chip" data-daily-preset="month">Este mes</button>
+            </div>
+
+            <div class="toolbar">
+              <div style="display: flex; align-items: center; gap: 8px;">
+                <label class="field-label" for="daily-from" style="margin: 0;">Desde</label>
+                <input id="daily-from" type="date" class="input" style="max-width: 170px;" />
+              </div>
+              <div style="display: flex; align-items: center; gap: 8px;">
+                <label class="field-label" for="daily-to" style="margin: 0;">Hasta</label>
+                <input id="daily-to" type="date" class="input" style="max-width: 170px;" />
+              </div>
+              <select id="daily-zona" class="select" style="max-width: 200px;">
+                <option value="">Todas las zonas</option>
+                <option value="39628">39628 · SERVIRED</option>
+                <option value="39627">39627 · MULTIRED</option>
+              </select>
+              <button id="btn-daily-apply" class="btn btn-primary btn-sm">Consultar</button>
+              <span id="daily-range-label" class="muted" style="margin-left: auto; font-size: 12.5px;">—</span>
+            </div>
+          </div>
+
+          <div class="grid-4">
+            <div class="kpi-card">
+              <div class="kpi-top">
+                <span class="kpi-label">Valor anulado</span>
+                <span class="kpi-icon ok">$</span>
+              </div>
+              <div id="daily-kpi-valor" class="kpi-val">$ 0</div>
+              <div id="daily-kpi-avg" class="kpi-sub">Promedio por formulario: $ 0</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-top">
+                <span class="kpi-label">Anulados</span>
+                <span class="kpi-icon ok">✓</span>
+              </div>
+              <div id="daily-kpi-anulados" class="kpi-val">0</div>
+              <div id="daily-kpi-rate" class="kpi-sub">0 recibidas · Éxito: 0%</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-top">
+                <span class="kpi-label">Fallos / Revisión</span>
+                <span class="kpi-icon warn">!</span>
+              </div>
+              <div id="daily-kpi-fallos" class="kpi-val">0</div>
+              <div id="daily-kpi-fallos-sub" class="kpi-sub">0 revisión · 0 rechazados · 0 error</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-top">
+                <span class="kpi-label">Por empresa</span>
+                <span class="kpi-icon dup">∑</span>
+              </div>
+              <div id="daily-kpi-empresas-val" class="kpi-val" style="font-size: 18px;">SERVIRED: $ 0</div>
+              <div id="daily-kpi-empresas-sub" class="kpi-sub">MULTIRED: $ 0</div>
+            </div>
+          </div>
+
+          <div class="grid-2">
+            <div class="card">
+              <div class="card-head">
+                <h3 class="card-title">Detalle por día</h3>
+                <span class="muted" style="font-size: 12px;">Haz clic en "Ver día" para filtrar un solo día</span>
+              </div>
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Fecha</th>
+                      <th>Anulados</th>
+                      <th>Valor anulado</th>
+                      <th>SERVIRED</th>
+                      <th>MULTIRED</th>
+                      <th>Fallos</th>
+                      <th></th>
+                    </tr>
+                  </thead>
+                  <tbody id="daily-days-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-head">
+                <h3 class="card-title">Desglose por motivo (anulados)</h3>
+              </div>
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Motivo</th>
+                      <th>Cantidad</th>
+                      <th>Valor anulado</th>
+                    </tr>
+                  </thead>
+                  <tbody id="daily-motivos-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h3 class="card-title">Solicitudes del periodo</h3>
+              <span id="daily-records-count" class="muted" style="font-size: 12.5px;">0 registros</span>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>ID</th>
+                    <th>Fecha</th>
+                    <th>Zona / Grupo</th>
+                    <th>Remitente</th>
+                    <th>Serie · Número</th>
+                    <th>Motivo</th>
+                    <th>Valor</th>
+                    <th>Estado</th>
+                    <th>Código</th>
+                    <th></th>
+                  </tr>
+                </thead>
+                <tbody id="daily-records-tbody"></tbody>
+              </table>
             </div>
           </div>
         </section>

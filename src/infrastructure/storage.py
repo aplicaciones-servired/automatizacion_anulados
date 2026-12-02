@@ -338,6 +338,176 @@ class AuditStorage:
                 "daily_7d": daily_7d,
             }
 
+    def get_daily_report(
+        self,
+        *,
+        date_from: str = "",
+        date_to: str = "",
+        zona: str = "",
+    ) -> dict[str, Any]:
+        """Retorna el resumen detallado, tabla día a día, motivos y solicitudes para un rango de fechas."""
+        def _normalize_day(raw: str) -> str | None:
+            clean = (raw or "").strip()
+            if not clean:
+                return None
+            return datetime.strptime(clean, "%Y-%m-%d").strftime("%Y-%m-%d")
+
+        today_str = datetime.now().strftime("%Y-%m-%d")
+        d_from = _normalize_day(date_from)
+        d_to = _normalize_day(date_to)
+        if d_from is None and d_to is None:
+            d_from = today_str
+            d_to = today_str
+        elif d_from is None:
+            d_from = d_to
+        elif d_to is None:
+            d_to = d_from
+        assert d_from is not None and d_to is not None
+        if d_from > d_to:
+            d_from, d_to = d_to, d_from
+
+        zona_clean = (zona or "").strip()
+        where_parts = ["substr(created_at, 1, 10) BETWEEN ? AND ?"]
+        params: list[Any] = [d_from, d_to]
+        if zona_clean:
+            where_parts.append("zona = ?")
+            params.append(zona_clean)
+        where_sql = " AND ".join(where_parts)
+
+        with closing(self._connect()) as conn:
+            sum_row = conn.execute(
+                f"""
+                SELECT
+                    COUNT(*) AS total,
+                    SUM(CASE WHEN estado = 'ANULADO' THEN 1 ELSE 0 END) AS anulados,
+                    SUM(CASE WHEN estado = 'REVISION_MANUAL' THEN 1 ELSE 0 END) AS revision,
+                    SUM(CASE WHEN estado = 'RECHAZADO' THEN 1 ELSE 0 END) AS rechazados,
+                    SUM(CASE WHEN estado = 'DUPLICADO' THEN 1 ELSE 0 END) AS duplicados,
+                    SUM(CASE WHEN estado = 'ERROR' THEN 1 ELSE 0 END) AS errores,
+                    SUM(CASE WHEN estado = 'IGNORADO' THEN 1 ELSE 0 END) AS ignorados,
+                    COALESCE(SUM(CASE WHEN estado = 'ANULADO' THEN valor ELSE 0 END), 0) AS valor_anulado
+                FROM solicitudes
+                WHERE {where_sql}
+                """,
+                params,
+            ).fetchone()
+
+            by_zona: dict[str, dict[str, Any]] = {
+                "39628": {"total": 0, "anulados": 0, "valor_anulado": 0.0},
+                "39627": {"total": 0, "anulados": 0, "valor_anulado": 0.0},
+            }
+            for row in conn.execute(
+                f"""
+                SELECT zona,
+                       COUNT(*) AS total,
+                       SUM(CASE WHEN estado = 'ANULADO' THEN 1 ELSE 0 END) AS anulados,
+                       COALESCE(SUM(CASE WHEN estado = 'ANULADO' THEN valor ELSE 0 END), 0) AS valor_anulado
+                FROM solicitudes
+                WHERE {where_sql}
+                GROUP BY zona
+                """,
+                params,
+            ):
+                by_zona[str(row["zona"])] = {
+                    "total": int(row["total"] or 0),
+                    "anulados": int(row["anulados"] or 0),
+                    "valor_anulado": float(row["valor_anulado"] or 0.0),
+                }
+
+            days: list[dict[str, Any]] = []
+            for row in conn.execute(
+                f"""
+                SELECT
+                    substr(created_at, 1, 10) AS day,
+                    COUNT(*) AS total,
+                    SUM(CASE WHEN estado = 'ANULADO' THEN 1 ELSE 0 END) AS anulados,
+                    SUM(CASE WHEN estado = 'REVISION_MANUAL' THEN 1 ELSE 0 END) AS revision,
+                    SUM(CASE WHEN estado = 'RECHAZADO' THEN 1 ELSE 0 END) AS rechazados,
+                    SUM(CASE WHEN estado = 'ERROR' THEN 1 ELSE 0 END) AS errores,
+                    SUM(CASE WHEN estado = 'DUPLICADO' THEN 1 ELSE 0 END) AS duplicados,
+                    COALESCE(SUM(CASE WHEN estado = 'ANULADO' THEN valor ELSE 0 END), 0) AS valor_anulado,
+                    SUM(CASE WHEN estado = 'ANULADO' AND zona = '39628' THEN 1 ELSE 0 END) AS servired_anulados,
+                    COALESCE(SUM(CASE WHEN estado = 'ANULADO' AND zona = '39628' THEN valor ELSE 0 END), 0) AS servired_valor,
+                    SUM(CASE WHEN estado = 'ANULADO' AND zona = '39627' THEN 1 ELSE 0 END) AS multired_anulados,
+                    COALESCE(SUM(CASE WHEN estado = 'ANULADO' AND zona = '39627' THEN valor ELSE 0 END), 0) AS multired_valor
+                FROM solicitudes
+                WHERE {where_sql}
+                GROUP BY substr(created_at, 1, 10)
+                ORDER BY day DESC
+                """,
+                params,
+            ):
+                days.append(
+                    {
+                        "day": str(row["day"]),
+                        "total": int(row["total"] or 0),
+                        "anulados": int(row["anulados"] or 0),
+                        "revision": int(row["revision"] or 0),
+                        "rechazados": int(row["rechazados"] or 0),
+                        "errores": int(row["errores"] or 0),
+                        "duplicados": int(row["duplicados"] or 0),
+                        "valor_anulado": float(row["valor_anulado"] or 0.0),
+                        "servired_anulados": int(row["servired_anulados"] or 0),
+                        "servired_valor": float(row["servired_valor"] or 0.0),
+                        "multired_anulados": int(row["multired_anulados"] or 0),
+                        "multired_valor": float(row["multired_valor"] or 0.0),
+                    }
+                )
+
+            by_motivo: list[dict[str, Any]] = []
+            for row in conn.execute(
+                f"""
+                SELECT
+                    COALESCE(NULLIF(TRIM(motivo), ''), 'SIN MOTIVO') AS motivo,
+                    COUNT(*) AS anulados,
+                    COALESCE(SUM(valor), 0) AS valor_anulado
+                FROM solicitudes
+                WHERE {where_sql} AND estado = 'ANULADO'
+                GROUP BY COALESCE(NULLIF(TRIM(motivo), ''), 'SIN MOTIVO')
+                ORDER BY valor_anulado DESC, anulados DESC
+                """,
+                params,
+            ):
+                by_motivo.append(
+                    {
+                        "motivo": str(row["motivo"]),
+                        "anulados": int(row["anulados"] or 0),
+                        "valor_anulado": float(row["valor_anulado"] or 0.0),
+                    }
+                )
+
+            rec_rows = conn.execute(
+                f"""
+                SELECT * FROM solicitudes
+                WHERE {where_sql}
+                ORDER BY id DESC
+                LIMIT 200
+                """,
+                params,
+            ).fetchall()
+
+        summary = {
+            "total": int(sum_row["total"] or 0) if sum_row else 0,
+            "anulados": int(sum_row["anulados"] or 0) if sum_row else 0,
+            "revision": int(sum_row["revision"] or 0) if sum_row else 0,
+            "rechazados": int(sum_row["rechazados"] or 0) if sum_row else 0,
+            "duplicados": int(sum_row["duplicados"] or 0) if sum_row else 0,
+            "errores": int(sum_row["errores"] or 0) if sum_row else 0,
+            "ignorados": int(sum_row["ignorados"] or 0) if sum_row else 0,
+            "valor_anulado": float(sum_row["valor_anulado"] or 0.0) if sum_row else 0.0,
+            "by_zona": by_zona,
+        }
+
+        return {
+            "date_from": d_from,
+            "date_to": d_to,
+            "zona": zona_clean,
+            "summary": summary,
+            "days": days,
+            "by_motivo": by_motivo,
+            "records": [self._row_to_dict(r) for r in rec_rows],
+        }
+
     def list_solicitudes(
         self,
         *,

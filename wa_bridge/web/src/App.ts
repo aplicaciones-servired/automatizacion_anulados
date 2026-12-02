@@ -8,6 +8,7 @@ import type { BotStatus, ControlAction, StatsResponse, TabId } from "./types/api
 import { BaseView } from "./views/BaseView.js";
 import { ChartsView } from "./views/ChartsView.js";
 import { ConfigView } from "./views/ConfigView.js";
+import { DailyView } from "./views/DailyView.js";
 import { LearningView } from "./views/LearningView.js";
 import { LogsView } from "./views/LogsView.js";
 import { PanelView } from "./views/PanelView.js";
@@ -23,6 +24,7 @@ export class DashboardApp {
   private status: BotStatus | null = null;
 
   private readonly panelView: PanelView;
+  private readonly dailyView: DailyView;
   private readonly chartsView: ChartsView;
   private readonly recordsView: RecordsView;
   private readonly logsView: LogsView;
@@ -41,6 +43,7 @@ export class DashboardApp {
         this.switchTab("records");
       }
     );
+    this.dailyView = new DailyView(this.api, this.toast);
     this.chartsView = new ChartsView(this.api, this.toast);
     this.recordsView = new RecordsView(this.api, (recent) => this.panelView.renderRecent(recent));
     this.logsView = new LogsView(this.api);
@@ -49,6 +52,7 @@ export class DashboardApp {
 
     this.views = new Map<TabId, BaseView>([
       ["panel", this.panelView],
+      ["daily", this.dailyView],
       ["charts", this.chartsView],
       ["records", this.recordsView],
       ["logs", this.logsView],
@@ -70,6 +74,9 @@ export class DashboardApp {
         await this.loadStats();
         await this.recordsView.load();
         await this.learningView.refreshBadge();
+        if (this.activeTab === "daily") {
+          await this.dailyView.load();
+        }
       },
     });
   }
@@ -208,6 +215,9 @@ export class DashboardApp {
         void this.learningView.refreshBadge().catch(() => undefined);
         if (this.activeTab === "records" || this.activeTab === "panel") {
           void this.recordsView.load().catch(() => undefined);
+        }
+        if (this.activeTab === "daily") {
+          void this.dailyView.load().catch(() => undefined);
         }
         if (this.activeTab === "learning") {
           void this.learningView.load().catch(() => undefined);

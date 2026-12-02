@@ -24,7 +24,7 @@ export const VALID_NOTAS: readonly string[] = [
   "Otros",
 ];
 
-export type TabId = "panel" | "charts" | "records" | "logs" | "learning" | "config";
+export type TabId = "panel" | "daily" | "charts" | "records" | "logs" | "learning" | "config";
 export type ControlAction = "pause" | "resume" | "catchup" | "restart" | "logout";
 export type ToastKind = "info" | "ok" | "warn" | "err";
 export type LearningTipo = "instruccion" | "motivo_patron" | "pdv_alias" | "ignorar_patron";
@@ -167,6 +167,49 @@ export interface ManualAnnulPayload {
 export interface ResolveRecordPayload {
   resolved: boolean;
   nota?: string;
+}
+
+export interface DailyReportRow {
+  day: string;
+  total: number;
+  anulados: number;
+  revision: number;
+  rechazados: number;
+  errores: number;
+  duplicados: number;
+  valor_anulado: number;
+  servired_anulados: number;
+  servired_valor: number;
+  multired_anulados: number;
+  multired_valor: number;
+}
+
+export interface DailyMotivoStat {
+  motivo: string;
+  anulados: number;
+  valor_anulado: number;
+}
+
+export interface DailyReportSummary {
+  total: number;
+  anulados: number;
+  revision: number;
+  rechazados: number;
+  duplicados: number;
+  errores: number;
+  ignorados: number;
+  valor_anulado: number;
+  by_zona: Record<string, ZoneStat>;
+}
+
+export interface DailyReportResponse {
+  date_from: string;
+  date_to: string;
+  zona: string;
+  summary: DailyReportSummary;
+  days: DailyReportRow[];
+  by_motivo: DailyMotivoStat[];
+  records: RecordItem[];
 }
 
 export interface RecordActionResponse {

@@ -414,6 +414,57 @@ function createDashboardServer({ config, worker, getBotState, actions }) {
         return;
       }
 
+      if (method === 'GET' && pathname === '/api/reports/daily') {
+        const resp = await worker.sendCommand({
+          cmd: 'get_daily_report',
+          date_from: urlObj.searchParams.get('from') || '',
+          date_to: urlObj.searchParams.get('to') || '',
+          zona: urlObj.searchParams.get('zona') || '',
+        });
+        sendJson(res, 200, resp.report || {});
+        return;
+      }
+
+      if (method === 'GET' && pathname === '/api/reports/daily.csv') {
+        const resp = await worker.sendCommand({
+          cmd: 'get_daily_report',
+          date_from: urlObj.searchParams.get('from') || '',
+          date_to: urlObj.searchParams.get('to') || '',
+          zona: urlObj.searchParams.get('zona') || '',
+        });
+        const report = resp.report || {};
+        const cols = [
+          'day',
+          'total',
+          'anulados',
+          'valor_anulado',
+          'servired_anulados',
+          'servired_valor',
+          'multired_anulados',
+          'multired_valor',
+          'revision',
+          'rechazados',
+          'errores',
+          'duplicados',
+        ];
+        const lines = [cols.join(',')];
+        for (const item of report.days || []) {
+          lines.push(cols.map((col) => csvEscape(item[col])).join(','));
+        }
+        const csvContent = `\uFEFF${lines.join('\r\n')}\r\n`;
+        const fileLabel =
+          report.date_from && report.date_to
+            ? `${report.date_from}_a_${report.date_to}`
+            : 'resumen_diario';
+        res.writeHead(200, {
+          'Content-Type': 'text/csv; charset=utf-8',
+          'Content-Disposition': `attachment; filename="resumen_anulados_${fileLabel}.csv"`,
+          'Cache-Control': 'no-store',
+        });
+        res.end(csvContent);
+        return;
+      }
+
       if (method === 'GET' && pathname === '/api/records') {
         const resp = await worker.sendCommand({
           cmd: 'list_records',

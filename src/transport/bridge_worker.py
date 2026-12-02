@@ -166,6 +166,18 @@ def handle_command(
                 "stats": processor.storage.get_stats(),
             }
 
+        if action == "get_daily_report":
+            report = processor.storage.get_daily_report(
+                date_from=str(cmd.get("date_from") or ""),
+                date_to=str(cmd.get("date_to") or ""),
+                zona=str(cmd.get("zona") or ""),
+            )
+            return {
+                "type": "daily_report",
+                "id": req_id,
+                "report": report,
+            }
+
         if action == "list_records":
             data = processor.storage.list_solicitudes(
                 estado=str(cmd.get("estado") or ""),

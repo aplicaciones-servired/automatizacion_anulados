@@ -5,6 +5,7 @@ import type {
   CatalogResponse,
   ControlAction,
   CreateLearningPayload,
+  DailyReportResponse,
   LearningResponse,
   LearningRule,
   LogsResponse,
@@ -75,6 +76,15 @@ export class ApiClient {
 
   getStats(): Promise<StatsResponse> {
     return this.request("/api/stats");
+  }
+
+  getDailyReport(params: { from?: string; to?: string; zona?: string }): Promise<DailyReportResponse> {
+    const qs = new URLSearchParams({
+      from: params.from || "",
+      to: params.to || "",
+      zona: params.zona || "",
+    });
+    return this.request(`/api/reports/daily?${qs.toString()}`);
   }
 
   getLogs(): Promise<LogsResponse> {

@@ -2197,6 +2197,64 @@ class PendingQueueAndManualRecoveryTests(unittest.TestCase):
             self.assertEqual(reclosed["record"]["resuelto_nota"], "Cerrado")
             self.assertEqual(storage.get_stats()["pending_count"], 0)
 
+    def test_get_daily_report_filters_by_date_range_and_zone(self) -> None:
+        from contextlib import closing
+        from src.transport.bridge_worker import handle_command
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            settings = Settings.load(root)
+            storage = AuditStorage(root / "daily.db")
+            processor = AnnulmentProcessor(settings=settings, client=MagicMock(), storage=storage)
+
+            with closing(storage._connect()) as conn, conn:
+                rows = [
+                    ("2026-12-01T10:00:00", "d1", "ANULADOS JAMUNDÍ", "39628", "MAL IMPRESO", 2000.0, "ANULADO"),
+                    ("2026-12-01T15:00:00", "d2", "Anulados", "39627", "EN BLANCO", 5000.0, "ANULADO"),
+                    ("2026-12-02T09:00:00", "d3", "Anulados", "39627", "MAL IMPRESO", 4000.0, "ANULADO"),
+                    ("2026-12-02T10:00:00", "d4", "Anulados", "39627", "", 3000.0, "RECHAZADO"),
+                ]
+                for created_at, msg_id, grupo, zona, motivo, valor, estado in rows:
+                    conn.execute(
+                        """
+                        INSERT INTO solicitudes (
+                            created_at, wa_message_id, grupo, zona, remitente, foto_path, texto_mensaje,
+                            serie, numero, motivo, nota, observaciones, valor, estado, codigo_generado, detalle, payload_json
+                        ) VALUES (?, ?, ?, ?, 'User', '', '', 'G1M', '0001234567', ?, '', '', ?, ?, NULL, '', '{}')
+                        """,
+                        (created_at, msg_id, grupo, zona, motivo, valor, estado),
+                    )
+
+            rep_all = storage.get_daily_report(date_from="2026-12-01", date_to="2026-12-02")
+            self.assertEqual(rep_all["summary"]["total"], 4)
+            self.assertEqual(rep_all["summary"]["anulados"], 3)
+            self.assertEqual(rep_all["summary"]["rechazados"], 1)
+            self.assertEqual(rep_all["summary"]["valor_anulado"], 11000.0)
+            self.assertEqual(rep_all["summary"]["by_zona"]["39628"]["valor_anulado"], 2000.0)
+            self.assertEqual(rep_all["summary"]["by_zona"]["39627"]["valor_anulado"], 9000.0)
+            self.assertEqual(len(rep_all["days"]), 2)
+            self.assertEqual(rep_all["days"][0]["day"], "2026-12-02")
+            self.assertEqual(rep_all["days"][0]["valor_anulado"], 4000.0)
+            self.assertEqual(rep_all["days"][1]["day"], "2026-12-01")
+            self.assertEqual(rep_all["days"][1]["valor_anulado"], 7000.0)
+            self.assertEqual(rep_all["by_motivo"][0]["motivo"], "MAL IMPRESO")
+            self.assertEqual(rep_all["by_motivo"][0]["valor_anulado"], 6000.0)
+
+            rep_cmd = handle_command(
+                {
+                    "id": 200,
+                    "cmd": "get_daily_report",
+                    "date_from": "2026-12-02",
+                    "date_to": "2026-12-02",
+                    "zona": "39627",
+                },
+                processor,
+            )
+            self.assertEqual(rep_cmd["type"], "daily_report")
+            self.assertEqual(rep_cmd["report"]["summary"]["anulados"], 1)
+            self.assertEqual(rep_cmd["report"]["summary"]["valor_anulado"], 4000.0)
+            self.assertEqual(rep_cmd["report"]["summary"]["rechazados"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()
