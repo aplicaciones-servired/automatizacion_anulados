@@ -32,6 +32,11 @@ class PendingPhotoBuffer {
     this.buckets = new Map();
   }
 
+  setWindowMs(ms) {
+    this.windowMs = Math.max(0, Number(ms) || 0);
+    this.maxWaitMs = Math.max(this.windowMs, 12000);
+  }
+
   _scheduleFlush(key, bucket, desiredDelayMs) {
     if (bucket.timer) {
       clearTimeout(bucket.timer);

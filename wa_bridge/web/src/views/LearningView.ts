@@ -72,23 +72,35 @@ export class LearningView extends BaseView {
       const target = e.target as HTMLElement | null;
       const tog = target?.closest(".lrn-toggle-btn") as HTMLElement | null;
       if (tog) {
-        const active = tog.dataset.active === "1";
-        await this.api.toggleLearning(tog.dataset.id || "", !active);
-        await this.load();
+        try {
+          const active = tog.dataset.active === "1";
+          await this.api.toggleLearning(tog.dataset.id || "", !active);
+          await this.load();
+        } catch (err) {
+          this.toast.show(err instanceof Error ? err.message : String(err), "err");
+        }
         return;
       }
       const del = target?.closest(".lrn-del-btn") as HTMLElement | null;
       if (del) {
         if (!window.confirm("¿Eliminar esta regla aprendida?")) return;
-        await this.api.deleteLearning(del.dataset.id || "");
-        this.toast.show("Regla eliminada", "ok");
-        await this.load();
+        try {
+          await this.api.deleteLearning(del.dataset.id || "");
+          this.toast.show("Regla eliminada", "ok");
+          await this.load();
+        } catch (err) {
+          this.toast.show(err instanceof Error ? err.message : String(err), "err");
+        }
       }
     });
   }
 
   onActivate(): Promise<void> {
     return Promise.all([this.load(), this.ensureCatalogCache()]).then(() => undefined);
+  }
+
+  invalidateCatalogCache(): void {
+    this.catalogCache = null;
   }
 
   async ensureCatalogCache(): Promise<void> {

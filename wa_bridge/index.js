@@ -273,12 +273,16 @@ async function main() {
   fs.mkdirSync(config.wwebjs_auth_dir, { recursive: true });
 
   const groupLookup = new Map();
-  for (const [groupName, zona] of Object.entries(config.wa_groups || {})) {
-    groupLookup.set(normalizeGroupName(groupName), {
-      name: groupName.trim(),
-      zona: String(zona),
-    });
+  function rebuildGroupLookup() {
+    groupLookup.clear();
+    for (const [groupName, zona] of Object.entries(config.wa_groups || {})) {
+      groupLookup.set(normalizeGroupName(groupName), {
+        name: groupName.trim(),
+        zona: String(zona),
+      });
+    }
   }
+  rebuildGroupLookup();
 
   const seenIds = new Set();
   const fifoQueue = [];
@@ -796,6 +800,56 @@ async function main() {
         return { logged_out: true };
       },
       sendGroupReply,
+      applyRuntimeConfig: async (updated) => {
+        if (!updated || typeof updated !== 'object') return;
+        const fields = [
+          'dry_run',
+          'bot_db_user_label',
+          'gemini_model',
+          'gemini_api_key_configured',
+          'gemini_api_key_hint',
+          'available_gemini_models',
+          'wa_groups',
+          'wa_group_servired',
+          'wa_group_multired',
+          'wa_process_own_photos',
+          'wa_reply_in_dry_run',
+          'wa_process_last_on_start',
+          'wa_followup_text_seconds',
+          'min_confidence',
+          'require_price_match',
+          'price_tolerance_cop',
+          'require_anulado_mark',
+          'dashboard_password',
+        ];
+        for (const key of fields) {
+          if (key in updated) {
+            config[key] = updated[key];
+          }
+        }
+        rebuildGroupLookup();
+        followupBuffer.setWindowMs(Math.max(0, Number(config.wa_followup_text_seconds ?? 6)) * 1000);
+        if (activeClient && botState.status === 'ready') {
+          try {
+            const chats = await activeClient.getChats();
+            monitoredChatEntries = [];
+            for (const chat of chats) {
+              if (!chat.isGroup) continue;
+              const groupInfo = groupLookup.get(normalizeGroupName(chat.name));
+              if (groupInfo) {
+                monitoredChatEntries.push({ chat, groupInfo });
+              }
+            }
+            botState.monitored_groups = monitoredChatEntries.map((entry) => ({
+              name: entry.chat.name,
+              zona: entry.groupInfo.zona,
+            }));
+          } catch (err) {
+            logWarn(`No se pudo refrescar lista de grupos tras guardar configuración: ${err.message}`);
+          }
+        }
+        logInfo('Configuración operativa aplicada en vivo desde el panel web.');
+      },
     },
   });
 

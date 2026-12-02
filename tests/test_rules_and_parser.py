@@ -2255,6 +2255,147 @@ class PendingQueueAndManualRecoveryTests(unittest.TestCase):
             self.assertEqual(rep_cmd["report"]["summary"]["valor_anulado"], 4000.0)
             self.assertEqual(rep_cmd["report"]["summary"]["rechazados"], 1)
 
+    def test_save_and_apply_bot_settings_roundtrip_and_startup_sync(self) -> None:
+        from src.transport.bridge_worker import build_ready_config, handle_command
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".env").write_text(
+                "DRY_RUN=true\n"
+                "GEMINI_API_KEY=initial-secret-1234\n"
+                "GEMINI_MODEL=gemini-4-hydrogen\n"
+                "DASHBOARD_PASSWORD=oldpass\n",
+                encoding="utf-8",
+            )
+            base_settings = Settings.load(root)
+            storage = AuditStorage(root / "cfg.db")
+            client = MagicMock()
+            client.bot_user_label = base_settings.bot_db_user_label
+            processor = AnnulmentProcessor(settings=base_settings, client=client, storage=storage)
+
+            save_resp = handle_command(
+                {
+                    "id": 300,
+                    "cmd": "save_bot_settings",
+                    "settings": {
+                        "dry_run": False,
+                        "gemini_model": "gemini-3.8-flash",
+                        "gemini_api_key": "",  # vacío conserva la clave actual
+                        "bot_db_user_label": "BOT_WEB",
+                        "min_confidence": 0.85,
+                        "price_tolerance_cop": 50,
+                        "wa_followup_text_seconds": 9,
+                        "wa_process_last_on_start": 4,
+                        "wa_group_servired": "GRUPO SERVIRED WEB",
+                        "wa_group_multired": "GRUPO MULTIRED WEB",
+                        "require_anulado_mark": False,
+                        "require_price_match": True,
+                        "wa_process_own_photos": False,
+                        "wa_reply_in_dry_run": True,
+                        "dashboard_password": "",  # vacío conserva contraseña actual
+                    },
+                },
+                processor,
+            )
+            self.assertEqual(save_resp["type"], "bot_settings_saved")
+            cfg = save_resp["config"]
+            self.assertFalse(cfg["dry_run"])
+            self.assertEqual(cfg["gemini_model"], "gemini-3.8-flash")
+            self.assertTrue(cfg["gemini_api_key_configured"])
+            self.assertEqual(cfg["gemini_api_key_hint"], "***1234")
+            self.assertEqual(cfg["bot_db_user_label"], "BOT_WEB")
+            self.assertEqual(cfg["wa_group_servired"], "GRUPO SERVIRED WEB")
+            self.assertEqual(cfg["wa_group_multired"], "GRUPO MULTIRED WEB")
+            self.assertEqual(cfg["wa_followup_text_seconds"], 9)
+            self.assertEqual(cfg["wa_process_last_on_start"], 4)
+            self.assertFalse(cfg["require_anulado_mark"])
+            self.assertEqual(processor.client.bot_user_label, "BOT_WEB")
+            self.assertEqual(processor.settings.gemini_api_key, "initial-secret-1234")
+            self.assertEqual(processor.settings.dashboard_password, "oldpass")
+
+            # Simular reinicio cargando .env original y aplicando overrides guardados en SQLite
+            restarted = storage.apply_settings_overrides(Settings.load(root))
+            restarted_cfg = build_ready_config(restarted)
+            self.assertFalse(restarted_cfg["dry_run"])
+            self.assertEqual(restarted_cfg["gemini_model"], "gemini-3.8-flash")
+            self.assertEqual(restarted_cfg["wa_groups"], {"GRUPO SERVIRED WEB": "39628", "GRUPO MULTIRED WEB": "39627"})
+            self.assertEqual(restarted_cfg["wa_followup_text_seconds"], 9)
+            self.assertFalse(restarted_cfg["require_anulado_mark"])
+
+            # Limpiar contraseña del panel explícitamente y rotar API key
+            clear_resp = handle_command(
+                {
+                    "id": 301,
+                    "cmd": "save_bot_settings",
+                    "settings": {
+                        "gemini_api_key": "new-secret-9876",
+                        "clear_dashboard_password": True,
+                    },
+                },
+                processor,
+            )
+            self.assertEqual(clear_resp["config"]["gemini_api_key_hint"], "***9876")
+            self.assertEqual(clear_resp["config"]["dashboard_password"], "")
+
+            # Validación de rango
+            bad_resp = handle_command(
+                {
+                    "id": 302,
+                    "cmd": "save_bot_settings",
+                    "settings": {"min_confidence": 2.5},
+                },
+                processor,
+            )
+            self.assertEqual(bad_resp["type"], "error")
+
+    def test_catalog_pdv_upsert_and_delete_roundtrip(self) -> None:
+        from src.transport.bridge_worker import handle_command
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "catalogos").mkdir(parents=True, exist_ok=True)
+            (root / "catalogos" / "puntos_venta.csv").write_text(
+                "zona,codigo_pdv,nombre_pdv\n39628,44027,CARBONERO NUEVO\n",
+                encoding="utf-8",
+            )
+            settings = Settings.load(root)
+            storage = AuditStorage(root / "pdv.db")
+            processor = AnnulmentProcessor(settings=settings, client=MagicMock(), storage=storage)
+
+            added = handle_command(
+                {
+                    "id": 310,
+                    "cmd": "upsert_catalog_pdv",
+                    "zona": "39627",
+                    "codigo_pdv": "55001",
+                    "nombre_pdv": "Punto Prueba Web",
+                    "subzona": "Yumbo Centro",
+                    "direccion": "Calle 10",
+                },
+                processor,
+            )
+            self.assertEqual(added["type"], "catalog_saved")
+            self.assertEqual(added["item"]["nombre_pdv"], "PUNTO PRUEBA WEB")
+
+            reloaded = PuntosVentaCatalog.from_csv(settings.puntos_venta_path)
+            hit = reloaded.get_by_codigo("55001", zona="39627")
+            self.assertIsNotNone(hit)
+            self.assertEqual(hit.nombre_pdv, "PUNTO PRUEBA WEB")
+
+            deleted = handle_command(
+                {
+                    "id": 311,
+                    "cmd": "delete_catalog_pdv",
+                    "zona": "39627",
+                    "codigo_pdv": "55001",
+                },
+                processor,
+            )
+            self.assertEqual(deleted["type"], "catalog_deleted")
+            self.assertTrue(deleted["ok"])
+            reloaded_after = PuntosVentaCatalog.from_csv(settings.puntos_venta_path)
+            self.assertIsNone(reloaded_after.get_by_codigo("55001", zona="39627"))
+
 
 if __name__ == "__main__":
     unittest.main()

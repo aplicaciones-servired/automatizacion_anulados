@@ -1,3 +1,4 @@
+import { ToastManager } from "../components/ToastManager.js";
 import { ApiClient } from "../core/ApiClient.js";
 import { Formatters } from "../core/Formatters.js";
 import type { RecordItem, TabId } from "../types/api.js";
@@ -8,6 +9,7 @@ export class RecordsView extends BaseView {
   readonly title = "Registros de Anulaciones";
 
   private readonly api: ApiClient;
+  private readonly toast: ToastManager;
   private readonly onUnfilteredTopLoaded: (recent: RecordItem[]) => void;
 
   private offset = 0;
@@ -16,9 +18,10 @@ export class RecordsView extends BaseView {
   private estado = "";
   private searchTimer: number | undefined;
 
-  constructor(api: ApiClient, onUnfilteredTopLoaded: (recent: RecordItem[]) => void) {
+  constructor(api: ApiClient, toast: ToastManager, onUnfilteredTopLoaded: (recent: RecordItem[]) => void) {
     super();
     this.api = api;
+    this.toast = toast;
     this.onUnfilteredTopLoaded = onUnfilteredTopLoaded;
   }
 
@@ -31,34 +34,34 @@ export class RecordsView extends BaseView {
       chip.classList.add("active");
       this.estado = chip.dataset.estado || "";
       this.offset = 0;
-      void this.load();
+      void this.load().catch((err) => this.toast.show(err instanceof Error ? err.message : String(err), "err"));
     });
 
     Formatters.byId<HTMLInputElement>("rec-search").addEventListener("input", () => {
       window.clearTimeout(this.searchTimer);
       this.searchTimer = window.setTimeout(() => {
         this.offset = 0;
-        void this.load();
+        void this.load().catch((err) => this.toast.show(err instanceof Error ? err.message : String(err), "err"));
       }, 250);
     });
 
     Formatters.byId<HTMLSelectElement>("rec-zona").addEventListener("change", () => {
       this.offset = 0;
-      void this.load();
+      void this.load().catch((err) => this.toast.show(err instanceof Error ? err.message : String(err), "err"));
     });
 
     Formatters.byId<HTMLButtonElement>("btn-refresh-records").addEventListener("click", () => {
-      void this.load();
+      void this.load().catch((err) => this.toast.show(err instanceof Error ? err.message : String(err), "err"));
     });
 
     Formatters.byId<HTMLButtonElement>("btn-prev-page").addEventListener("click", () => {
       this.offset = Math.max(0, this.offset - this.limit);
-      void this.load();
+      void this.load().catch((err) => this.toast.show(err instanceof Error ? err.message : String(err), "err"));
     });
 
     Formatters.byId<HTMLButtonElement>("btn-next-page").addEventListener("click", () => {
       this.offset += this.limit;
-      void this.load();
+      void this.load().catch((err) => this.toast.show(err instanceof Error ? err.message : String(err), "err"));
     });
 
     Formatters.byId<HTMLButtonElement>("btn-export-csv").addEventListener("click", () => {

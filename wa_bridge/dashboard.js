@@ -186,12 +186,28 @@ function csvEscape(value) {
 }
 
 function sanitizeConfig(config) {
+  const waGroups = config.wa_groups || {};
+  const waGroupServired =
+    config.wa_group_servired ||
+    Object.entries(waGroups).find(([, z]) => String(z) === '39628')?.[0] ||
+    '';
+  const waGroupMultired =
+    config.wa_group_multired ||
+    Object.entries(waGroups).find(([, z]) => String(z) === '39627')?.[0] ||
+    '';
   return {
     backend_mode: config.backend_mode,
     bot_db_user_label: config.bot_db_user_label,
     dry_run: Boolean(config.dry_run),
     gemini_model: config.gemini_model,
-    wa_groups: config.wa_groups || {},
+    gemini_api_key_configured: Boolean(config.gemini_api_key_configured),
+    gemini_api_key_hint: config.gemini_api_key_hint || '',
+    available_gemini_models: Array.isArray(config.available_gemini_models)
+      ? config.available_gemini_models
+      : [],
+    wa_groups: waGroups,
+    wa_group_servired: waGroupServired,
+    wa_group_multired: waGroupMultired,
     wa_process_own_photos: Boolean(config.wa_process_own_photos),
     wa_reply_in_dry_run: Boolean(config.wa_reply_in_dry_run),
     wa_alert_phone: config.wa_alert_phone || '',
@@ -205,7 +221,7 @@ function sanitizeConfig(config) {
     require_anulado_mark: config.require_anulado_mark !== false,
     dashboard_host: config.dashboard_host || '0.0.0.0',
     dashboard_port: Number(config.dashboard_port || 8080),
-    auth_enabled: Boolean(config.dashboard_password),
+    auth_enabled: Boolean(config.dashboard_password && String(config.dashboard_password).length > 0),
   };
 }
 
@@ -214,8 +230,11 @@ function createDashboardServer({ config, worker, getBotState, actions }) {
   let nextLogId = 1;
   const sseClients = new Set();
   const sessionSecret = crypto.randomBytes(32);
-  const authEnabled = Boolean(config.dashboard_password && String(config.dashboard_password).length > 0);
   const startedAtMs = Date.now();
+
+  function isAuthEnabled() {
+    return Boolean(config.dashboard_password && String(config.dashboard_password).length > 0);
+  }
 
   let cachedQrRaw = '';
   let cachedQrSvg = '';
@@ -258,7 +277,7 @@ function createDashboardServer({ config, worker, getBotState, actions }) {
   }
 
   function isAuthenticated(req) {
-    if (!authEnabled) return true;
+    if (!isAuthEnabled()) return true;
     const cookies = parseCookies(req);
     return verifySession(cookies[COOKIE_NAME]);
   }
@@ -377,14 +396,14 @@ function createDashboardServer({ config, worker, getBotState, actions }) {
 
       if (method === 'GET' && pathname === '/api/auth/me') {
         sendJson(res, 200, {
-          auth_required: authEnabled,
+          auth_required: isAuthEnabled(),
           authenticated: isAuthenticated(req),
         });
         return;
       }
 
       if (method === 'POST' && pathname === '/api/login') {
-        if (!authEnabled) {
+        if (!isAuthEnabled()) {
           sendJson(res, 200, { ok: true, auth_required: false });
           return;
         }
@@ -709,6 +728,36 @@ function createDashboardServer({ config, worker, getBotState, actions }) {
         return;
       }
 
+      if (method === 'POST' && pathname === '/api/catalog') {
+        const body = await readJsonBody(req);
+        const resp = await worker.sendCommand({
+          cmd: 'upsert_catalog_pdv',
+          zona: body.zona || '',
+          codigo_pdv: body.codigo_pdv || '',
+          nombre_pdv: body.nombre_pdv || '',
+          subzona: body.subzona || '',
+          direccion: body.direccion || '',
+        });
+        sendJson(res, 200, { ok: true, item: resp.item || null });
+        return;
+      }
+
+      if (method === 'DELETE' && pathname === '/api/catalog') {
+        const zona = urlObj.searchParams.get('zona') || '';
+        const codigoPdv = urlObj.searchParams.get('codigo_pdv') || '';
+        const resp = await worker.sendCommand({
+          cmd: 'delete_catalog_pdv',
+          zona,
+          codigo_pdv: codigoPdv,
+        });
+        if (!resp.ok) {
+          sendJson(res, 404, { error: 'Punto de venta no encontrado.' });
+          return;
+        }
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+
       if (method === 'GET' && pathname === '/api/learning') {
         const resp = await worker.sendCommand({
           cmd: 'list_learning',
@@ -787,6 +836,30 @@ function createDashboardServer({ config, worker, getBotState, actions }) {
           broadcast('status', buildStatusPayload());
         }
         sendJson(res, 200, { ok: true, settings: resp.settings || {} });
+        return;
+      }
+
+      if (method === 'GET' && pathname === '/api/settings/bot') {
+        const resp = await worker.sendCommand({ cmd: 'get_bot_settings' });
+        sendJson(res, 200, { config: sanitizeConfig(resp.config || config) });
+        return;
+      }
+
+      if (method === 'POST' && pathname === '/api/settings/bot') {
+        const body = await readJsonBody(req);
+        const resp = await worker.sendCommand({
+          cmd: 'save_bot_settings',
+          settings: body || {},
+        });
+        if (resp.config) {
+          if (actions && typeof actions.applyRuntimeConfig === 'function') {
+            await actions.applyRuntimeConfig(resp.config);
+          } else {
+            Object.assign(config, resp.config);
+          }
+          broadcast('status', buildStatusPayload());
+        }
+        sendJson(res, 200, { ok: true, config: sanitizeConfig(resp.config || config) });
         return;
       }
 

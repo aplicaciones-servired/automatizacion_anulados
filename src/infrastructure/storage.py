@@ -7,11 +7,12 @@ import re
 import sqlite3
 import unicodedata
 from contextlib import closing
+from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from src.core.config import normalize_wa_phone, normalize_wa_phone_list
+from src.core.config import Settings, normalize_wa_phone, normalize_wa_phone_list
 
 LEARNING_TYPES: tuple[str, ...] = ("pdv_alias", "motivo_patron", "ignorar_patron", "instruccion")
 LEARNING_ORIGINS: tuple[str, ...] = ("auto", "manual")
@@ -1013,3 +1014,170 @@ class AuditStorage:
             "offhours_39628": normalized["wa_alert_phone_offhours_39628"],
             "offhours_39627": normalized["wa_alert_phone_offhours_39627"],
         }
+
+    def get_all_settings(self) -> dict[str, str]:
+        """Retorna todas las claves guardadas en la tabla `configuracion`."""
+        with closing(self._connect()) as conn:
+            rows = conn.execute("SELECT clave, valor FROM configuracion").fetchall()
+            return {str(r["clave"]): str(r["valor"]) for r in rows}
+
+    @staticmethod
+    def _group_name_for_zona(wa_groups: dict[str, str], zona: str) -> str:
+        for name, z in (wa_groups or {}).items():
+            if str(z) == zona:
+                return str(name).strip()
+        return ""
+
+    @staticmethod
+    def _parse_bool_setting(raw: str) -> bool:
+        return str(raw or "").strip().lower() in {"1", "true", "yes", "si", "sí", "on"}
+
+    def apply_settings_overrides(self, settings: Settings) -> Settings:
+        """Aplica los overrides persistidos en SQLite sobre una instancia `Settings`."""
+        saved = self.get_all_settings()
+        if not saved:
+            return settings
+
+        changes: dict[str, Any] = {}
+        for key in (
+            "dry_run",
+            "wa_process_own_photos",
+            "wa_reply_in_dry_run",
+            "require_price_match",
+            "require_anulado_mark",
+        ):
+            if key in saved:
+                changes[key] = self._parse_bool_setting(saved[key])
+
+        if "bot_db_user_label" in saved and saved["bot_db_user_label"].strip():
+            changes["bot_db_user_label"] = saved["bot_db_user_label"].strip()[:40]
+        if "gemini_model" in saved and saved["gemini_model"].strip():
+            changes["gemini_model"] = saved["gemini_model"].strip()
+        if "gemini_api_key" in saved and saved["gemini_api_key"].strip():
+            changes["gemini_api_key"] = saved["gemini_api_key"].strip()
+        if "dashboard_password" in saved:
+            changes["dashboard_password"] = saved["dashboard_password"]
+
+        if "min_confidence" in saved:
+            changes["min_confidence"] = max(0.1, min(float(saved["min_confidence"]), 1.0))
+        if "price_tolerance_cop" in saved:
+            changes["price_tolerance_cop"] = max(0.0, float(saved["price_tolerance_cop"]))
+        if "wa_followup_text_seconds" in saved:
+            changes["wa_followup_text_seconds"] = max(0, min(int(float(saved["wa_followup_text_seconds"])), 30))
+        if "wa_process_last_on_start" in saved:
+            changes["wa_process_last_on_start"] = max(0, min(int(float(saved["wa_process_last_on_start"])), 15))
+
+        if "wa_group_servired" in saved or "wa_group_multired" in saved:
+            g_serv = saved.get("wa_group_servired", self._group_name_for_zona(settings.wa_groups, "39628")).strip()
+            g_mult = saved.get("wa_group_multired", self._group_name_for_zona(settings.wa_groups, "39627")).strip()
+            new_groups: dict[str, str] = {}
+            if g_serv:
+                new_groups[g_serv] = "39628"
+            if g_mult:
+                new_groups[g_mult] = "39627"
+            if new_groups:
+                changes["wa_groups"] = new_groups
+
+        if "wa_alert_phone_primary" in saved:
+            changes["wa_alert_phone"] = normalize_wa_phone_list(saved["wa_alert_phone_primary"])
+        if "wa_alert_phone_offhours_39628" in saved:
+            changes["wa_alert_phone_offhours_39628"] = normalize_wa_phone_list(saved["wa_alert_phone_offhours_39628"])
+        if "wa_alert_phone_offhours_39627" in saved:
+            changes["wa_alert_phone_offhours_39627"] = normalize_wa_phone_list(saved["wa_alert_phone_offhours_39627"])
+
+        return replace(settings, **changes) if changes else settings
+
+    def save_bot_settings(self, updates: dict[str, Any], current_settings: Settings) -> Settings:
+        """Valida y persiste la configuración operativa del bot en SQLite."""
+        if not isinstance(updates, dict):
+            raise ValueError("El formato de configuración debe ser un objeto JSON.")
+
+        def _to_bool(val: Any) -> bool:
+            if isinstance(val, bool):
+                return val
+            return str(val or "").strip().lower() in {"1", "true", "yes", "si", "sí", "on"}
+
+        to_store: dict[str, str] = {}
+
+        for bool_key in (
+            "dry_run",
+            "wa_process_own_photos",
+            "wa_reply_in_dry_run",
+            "require_price_match",
+            "require_anulado_mark",
+        ):
+            if bool_key in updates:
+                to_store[bool_key] = "true" if _to_bool(updates[bool_key]) else "false"
+
+        if "min_confidence" in updates:
+            val = float(updates["min_confidence"])
+            if not (0.1 <= val <= 1.0):
+                raise ValueError("La confianza mínima debe estar entre 0.10 y 1.00.")
+            to_store["min_confidence"] = f"{val:.2f}".rstrip("0").rstrip(".") if "." in f"{val:.2f}" else str(val)
+
+        if "price_tolerance_cop" in updates:
+            tol = float(updates["price_tolerance_cop"])
+            if tol < 0:
+                raise ValueError("La tolerancia de precio no puede ser negativa.")
+            to_store["price_tolerance_cop"] = str(int(tol) if tol.is_integer() else tol)
+
+        if "wa_followup_text_seconds" in updates:
+            sec = int(float(updates["wa_followup_text_seconds"]))
+            if not (0 <= sec <= 30):
+                raise ValueError("La espera de texto aclaratorio debe estar entre 0 y 30 segundos.")
+            to_store["wa_followup_text_seconds"] = str(sec)
+
+        if "wa_process_last_on_start" in updates:
+            last_n = int(float(updates["wa_process_last_on_start"]))
+            if not (0 <= last_n <= 15):
+                raise ValueError("El barrido al iniciar debe estar entre 0 y 15 fotos.")
+            to_store["wa_process_last_on_start"] = str(last_n)
+
+        if "gemini_model" in updates:
+            model_clean = str(updates["gemini_model"] or "").strip()
+            if not model_clean:
+                raise ValueError("El modelo de Gemini es obligatorio.")
+            to_store["gemini_model"] = model_clean
+
+        if "bot_db_user_label" in updates:
+            label_clean = str(updates["bot_db_user_label"] or "").strip()
+            if not label_clean:
+                raise ValueError("La etiqueta de usuario BD no puede estar vacía.")
+            to_store["bot_db_user_label"] = label_clean[:40]
+
+        if "wa_group_servired" in updates or "wa_group_multired" in updates:
+            cur_serv = self._group_name_for_zona(current_settings.wa_groups, "39628")
+            cur_mult = self._group_name_for_zona(current_settings.wa_groups, "39627")
+            next_serv = (
+                str(updates.get("wa_group_servired") or "").strip()
+                if "wa_group_servired" in updates
+                else cur_serv
+            )
+            next_mult = (
+                str(updates.get("wa_group_multired") or "").strip()
+                if "wa_group_multired" in updates
+                else cur_mult
+            )
+            if not next_serv and not next_mult:
+                raise ValueError("Debes mantener al menos un grupo de WhatsApp configurado.")
+            if next_serv and next_mult and next_serv.lower() == next_mult.lower():
+                raise ValueError("Los nombres de grupo de SERVIRED y MULTIRED no pueden ser iguales.")
+            to_store["wa_group_servired"] = next_serv
+            to_store["wa_group_multired"] = next_mult
+
+        if "gemini_api_key" in updates:
+            api_key_clean = str(updates["gemini_api_key"] or "").strip()
+            if api_key_clean:
+                to_store["gemini_api_key"] = api_key_clean
+
+        if _to_bool(updates.get("clear_dashboard_password", False)):
+            to_store["dashboard_password"] = ""
+        elif "dashboard_password" in updates:
+            dash_pw = str(updates["dashboard_password"] or "")
+            if dash_pw != "":
+                to_store["dashboard_password"] = dash_pw
+
+        for k, v in to_store.items():
+            self.set_setting(k, v)
+
+        return self.apply_settings_overrides(current_settings)

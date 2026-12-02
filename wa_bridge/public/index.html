@@ -478,11 +478,11 @@
                 <option value="WARN">WARN</option>
                 <option value="ERROR">ERROR</option>
               </select>
-              <select id="log-source" class="select" style="max-width: 150px;">
+              <select id="log-source" class="select" style="max-width: 180px;">
                 <option value="">Todo origen</option>
-                <option value="WA">WA</option>
-                <option value="BOT">BOT</option>
-                <option value="WEB">WEB</option>
+                <option value="wa_bridge">WhatsApp / Puente</option>
+                <option value="python">Bot Python</option>
+                <option value="dashboard">Panel Web</option>
               </select>
             </div>
 
@@ -618,6 +618,97 @@
           <div class="card">
             <div class="card-head">
               <div>
+                <h3 class="card-title">Configuración del Bot (en vivo)</h3>
+                <div class="muted" style="font-size: 12px; margin-top: 3px;">
+                  Cualquier cambio se guarda en SQLite y se aplica inmediatamente sin reiniciar el bot.
+                </div>
+              </div>
+              <span id="cfg-gemini-key-status" class="pill pill-muted">API Key: —</span>
+            </div>
+            <form id="bot-settings-form" class="stack" style="gap: 14px;">
+              <div class="grid-4">
+                <div>
+                  <label class="field-label" for="cfg-dry-run">Modo de operación</label>
+                  <select id="cfg-dry-run" class="select">
+                    <option value="false">PRODUCCIÓN (anulaciones reales)</option>
+                    <option value="true">DRY_RUN (solo simulación)</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="field-label" for="cfg-gemini-model">Modelo principal Gemini</label>
+                  <select id="cfg-gemini-model" class="select"></select>
+                </div>
+                <div>
+                  <label class="field-label" for="cfg-gemini-key">Nueva API Key Gemini (opcional)</label>
+                  <input id="cfg-gemini-key" type="password" class="input mono" autocomplete="off" placeholder="Dejar vacío para mantener la actual" />
+                </div>
+                <div>
+                  <label class="field-label" for="cfg-db-user-label">Usuario registro BD</label>
+                  <input id="cfg-db-user-label" class="input mono" placeholder="BOT_ANULADOS" />
+                </div>
+              </div>
+
+              <div class="grid-4">
+                <div>
+                  <label class="field-label" for="cfg-min-confidence">Confianza mínima (0.10 – 1.00)</label>
+                  <input id="cfg-min-confidence" type="number" min="0.1" max="1" step="0.05" class="input mono" />
+                </div>
+                <div>
+                  <label class="field-label" for="cfg-price-tol">Tolerancia precio (COP)</label>
+                  <input id="cfg-price-tol" type="number" min="0" step="100" class="input mono" />
+                </div>
+                <div>
+                  <label class="field-label" for="cfg-followup-sec">Espera texto aclaratorio WA (seg)</label>
+                  <input id="cfg-followup-sec" type="number" min="0" max="30" step="1" class="input mono" />
+                </div>
+                <div>
+                  <label class="field-label" for="cfg-last-on-start">Fotos barrido al iniciar (0–15)</label>
+                  <input id="cfg-last-on-start" type="number" min="0" max="15" step="1" class="input mono" />
+                </div>
+              </div>
+
+              <div class="grid-3">
+                <div>
+                  <label class="field-label" for="cfg-group-servired">Grupo WhatsApp SERVIRED (39628)</label>
+                  <input id="cfg-group-servired" class="input" placeholder="Ej: ANULADOS JAMUNDÍ" />
+                </div>
+                <div>
+                  <label class="field-label" for="cfg-group-multired">Grupo WhatsApp MULTIRED (39627)</label>
+                  <input id="cfg-group-multired" class="input" placeholder="Ej: Anulados" />
+                </div>
+                <div>
+                  <label class="field-label" for="cfg-dash-pass">Nueva contraseña del Panel Web</label>
+                  <input id="cfg-dash-pass" type="password" class="input" autocomplete="new-password" placeholder="Dejar vacío para mantener la actual" />
+                </div>
+              </div>
+
+              <div style="display: flex; flex-wrap: wrap; gap: 18px; align-items: center;">
+                <label style="display: inline-flex; align-items: center; gap: 7px; font-size: 13px; cursor: pointer;">
+                  <input id="cfg-require-anulado" type="checkbox" /> Exigir palabra ANULADO/ANULAR en foto
+                </label>
+                <label style="display: inline-flex; align-items: center; gap: 7px; font-size: 13px; cursor: pointer;">
+                  <input id="cfg-require-price" type="checkbox" /> Validar precio foto vs Oracle
+                </label>
+                <label style="display: inline-flex; align-items: center; gap: 7px; font-size: 13px; cursor: pointer;">
+                  <input id="cfg-own-photos" type="checkbox" /> Procesar fotos propias (Tú)
+                </label>
+                <label style="display: inline-flex; align-items: center; gap: 7px; font-size: 13px; cursor: pointer;">
+                  <input id="cfg-reply-dry" type="checkbox" /> Responder en WhatsApp en DRY_RUN
+                </label>
+                <label style="display: inline-flex; align-items: center; gap: 7px; font-size: 13px; cursor: pointer; color: var(--warn);">
+                  <input id="cfg-dash-pass-clear" type="checkbox" /> Quitar contraseña del Panel Web
+                </label>
+              </div>
+
+              <div style="display: flex; justify-content: flex-end;">
+                <button id="btn-save-bot-settings" type="submit" class="btn btn-primary">Guardar configuración del bot</button>
+              </div>
+            </form>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div>
                 <h3 class="card-title">Números de Alerta WhatsApp (Horario y Zona)</h3>
                 <div class="muted" style="font-size: 12px; margin-top: 3px;">
                   Lunes a Sábado 08:00–12:00 y 14:00–18:00 recibe el número principal. En otro horario o Domingos recibe el número de cada zona (puedes poner varios separados por coma).
@@ -665,6 +756,38 @@
                 </select>
               </div>
             </div>
+            <form id="pdv-form" class="stack" style="gap: 10px; margin-bottom: 14px; padding: 12px; border-radius: 10px; background: var(--surface-2);">
+              <div style="font-weight: 700; font-size: 13px;">Agregar o actualizar Punto de Venta (PDV)</div>
+              <div class="grid-4" style="gap: 8px;">
+                <div>
+                  <label class="field-label" for="pdv-zona">Zona</label>
+                  <select id="pdv-zona" class="select">
+                    <option value="39628">39628 · SERVIRED</option>
+                    <option value="39627">39627 · MULTIRED</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="field-label" for="pdv-codigo">Código PDV</label>
+                  <input id="pdv-codigo" class="input mono" placeholder="Ej: 44027" required />
+                </div>
+                <div>
+                  <label class="field-label" for="pdv-nombre">Nombre PDV</label>
+                  <input id="pdv-nombre" class="input" placeholder="Ej: CARBONERO NUEVO" required />
+                </div>
+                <div>
+                  <label class="field-label" for="pdv-subzona">Subzona (opcional)</label>
+                  <input id="pdv-subzona" class="input" placeholder="Ej: JAMUNDI" />
+                </div>
+              </div>
+              <div style="display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap;">
+                <div style="flex: 1; min-width: 220px;">
+                  <label class="field-label" for="pdv-direccion">Dirección (opcional)</label>
+                  <input id="pdv-direccion" class="input" placeholder="Dirección del punto de venta" />
+                </div>
+                <button id="btn-save-pdv" type="submit" class="btn btn-primary btn-sm">Guardar PDV en catálogo</button>
+              </div>
+            </form>
+
             <div class="table-wrap">
               <table>
                 <thead>
@@ -674,6 +797,7 @@
                     <th>Nombre PDV</th>
                     <th>Subzona</th>
                     <th>Dirección</th>
+                    <th>Acciones</th>
                   </tr>
                 </thead>
                 <tbody id="catalog-tbody"></tbody>

@@ -240,6 +240,62 @@ class PuntosVentaCatalog:
                 return hit
         return None
 
+    def save_to_csv(self, csv_path: Path) -> None:
+        """Guarda el catálogo actual en disco en formato CSV UTF-8."""
+        csv_path.parent.mkdir(parents=True, exist_ok=True)
+        has_extra = any(bool(pv.subzona or pv.direccion) for pv in self.items)
+        ordered = sorted(self.items, key=lambda pv: (pv.zona, pv.codigo_pdv))
+        with csv_path.open("w", encoding="utf-8", newline="") as fh:
+            writer = csv.writer(fh)
+            if has_extra:
+                writer.writerow(["zona", "codigo_pdv", "nombre_pdv", "subzona", "direccion"])
+                for pv in ordered:
+                    writer.writerow([pv.zona, pv.codigo_pdv, pv.nombre_pdv, pv.subzona, pv.direccion])
+            else:
+                writer.writerow(["zona", "codigo_pdv", "nombre_pdv"])
+                for pv in ordered:
+                    writer.writerow([pv.zona, pv.codigo_pdv, pv.nombre_pdv])
+
+    def upsert_item(self, pv: PuntoVenta, csv_path: Path | None = None) -> PuntoVenta:
+        """Agrega o actualiza un punto de venta por `(zona, codigo_pdv)` y persiste si se indica ruta."""
+        zona = str(pv.zona or "").strip()
+        codigo = str(pv.codigo_pdv or "").strip()
+        nombre = " ".join(str(pv.nombre_pdv or "").split()).upper()
+        if zona not in {"39627", "39628"}:
+            raise ValueError("Zona inválida para PDV. Use '39628' (SERVIRED) o '39627' (MULTIRED).")
+        if not codigo or not nombre:
+            raise ValueError("El código PDV y el nombre del punto de venta son obligatorios.")
+
+        clean_pv = PuntoVenta(
+            zona=zona,
+            codigo_pdv=codigo,
+            nombre_pdv=nombre,
+            subzona=" ".join(str(pv.subzona or "").split()),
+            direccion=" ".join(str(pv.direccion or "").split()),
+        )
+        replaced = False
+        for idx, existing in enumerate(self.items):
+            if existing.zona == clean_pv.zona and existing.codigo_pdv == clean_pv.codigo_pdv:
+                self.items[idx] = clean_pv
+                replaced = True
+                break
+        if not replaced:
+            self.items.append(clean_pv)
+        if csv_path is not None:
+            self.save_to_csv(csv_path)
+        return clean_pv
+
+    def delete_item(self, zona: str, codigo_pdv: str, csv_path: Path | None = None) -> bool:
+        """Elimina un punto de venta por `(zona, codigo_pdv)` y persiste si se indica ruta."""
+        z_clean = str(zona or "").strip()
+        c_clean = str(codigo_pdv or "").strip()
+        before = len(self.items)
+        self.items = [pv for pv in self.items if not (pv.zona == z_clean and pv.codigo_pdv == c_clean)]
+        removed = len(self.items) < before
+        if removed and csv_path is not None:
+            self.save_to_csv(csv_path)
+        return removed
+
 
 def format_observacion(base_obs: str, punto_venta_raw: str | None, matched_pv: PuntoVenta | None) -> str:
     """Combina el punto de venta oficial (o manuscrito) con la observación corta del registro."""

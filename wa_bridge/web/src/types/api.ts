@@ -51,13 +51,18 @@ export interface BotConfig {
   bot_db_user_label?: string;
   dry_run?: boolean;
   gemini_model?: string;
-  wa_groups?: string;
+  gemini_api_key_configured?: boolean;
+  gemini_api_key_hint?: string;
+  available_gemini_models?: string[];
+  wa_groups?: Record<string, string>;
+  wa_group_servired?: string;
+  wa_group_multired?: string;
   wa_process_own_photos?: boolean;
   wa_reply_in_dry_run?: boolean;
   wa_alert_phone?: string;
   wa_alert_phone_offhours_39628?: string;
   wa_alert_phone_offhours_39627?: string;
-  wa_process_last_on_start?: boolean;
+  wa_process_last_on_start?: number;
   wa_followup_text_seconds?: number;
   min_confidence?: number;
   require_price_match?: boolean;
@@ -66,6 +71,33 @@ export interface BotConfig {
   dashboard_host?: string;
   dashboard_port?: number;
   auth_enabled?: boolean;
+}
+
+export interface SaveBotSettingsPayload {
+  dry_run: boolean;
+  gemini_model: string;
+  gemini_api_key?: string;
+  bot_db_user_label: string;
+  min_confidence: number;
+  price_tolerance_cop: number;
+  wa_followup_text_seconds: number;
+  wa_process_last_on_start: number;
+  wa_group_servired: string;
+  wa_group_multired: string;
+  require_anulado_mark: boolean;
+  require_price_match: boolean;
+  wa_process_own_photos: boolean;
+  wa_reply_in_dry_run: boolean;
+  dashboard_password?: string;
+  clear_dashboard_password?: boolean;
+}
+
+export interface UpsertCatalogPayload {
+  zona: string;
+  codigo_pdv: string;
+  nombre_pdv: string;
+  subzona?: string;
+  direccion?: string;
 }
 
 export interface BotStatus {

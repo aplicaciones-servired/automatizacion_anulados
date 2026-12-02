@@ -77,3 +77,17 @@ test('PendingPhotoBuffer flushes immediately when windowMs is 0', () => {
   assert.equal(flushed[0].id, 'instant');
   assert.deepEqual(flushed[0].extraTexts, []);
 });
+
+test('PendingPhotoBuffer setWindowMs updates delay behavior dynamically', () => {
+  const flushed = [];
+  const buf = new PendingPhotoBuffer({
+    windowMs: 500,
+    onFlush: (entry) => flushed.push(entry),
+  });
+
+  buf.setWindowMs(0);
+  const buffered = buf.addPhoto('g1::user1', { id: 'after-disable' });
+  assert.equal(buffered, false);
+  assert.equal(flushed.length, 1);
+  assert.equal(flushed[0].id, 'after-disable');
+});

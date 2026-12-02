@@ -11,7 +11,9 @@ from typing import Any
 from src.core.config import Settings
 from src.infrastructure.db_backend import create_backend_client
 from src.business.processor import AnnulmentProcessor, format_alert_message
+from src.business.puntos_venta import PuntoVenta
 from src.business.rules import is_primary_alert_schedule, resolve_alert_phones
+from src.extraction.vision import FALLBACK_GEMINI_MODELS
 from src.infrastructure.storage import AuditStorage
 
 logger = logging.getLogger("bridge_worker")
@@ -417,6 +419,76 @@ def handle_command(
                 "settings": _get_current_alert_settings(processor),
             }
 
+        if action == "get_bot_settings":
+            return {
+                "type": "bot_settings",
+                "id": req_id,
+                "config": build_ready_config(processor.settings),
+            }
+
+        if action == "save_bot_settings":
+            updates = cmd.get("settings")
+            if not isinstance(updates, dict):
+                updates = {}
+            new_settings = processor.storage.save_bot_settings(updates, processor.settings)
+            processor.settings = new_settings
+            if hasattr(processor.client, "bot_user_label"):
+                processor.client.bot_user_label = new_settings.bot_db_user_label
+            log.info(
+                "Configuración del bot actualizada desde panel web: dry_run=%s, modelo=%s, anulado_mark=%s, followup=%ss",
+                new_settings.dry_run,
+                new_settings.gemini_model,
+                new_settings.require_anulado_mark,
+                new_settings.wa_followup_text_seconds,
+            )
+            return {
+                "type": "bot_settings_saved",
+                "id": req_id,
+                "config": build_ready_config(new_settings),
+            }
+
+        if action == "upsert_catalog_pdv":
+            catalog = getattr(processor, "puntos_venta", None)
+            if catalog is None:
+                raise RuntimeError("Catálogo de puntos de venta no disponible.")
+            pv = PuntoVenta(
+                zona=str(cmd.get("zona") or "").strip(),
+                codigo_pdv=str(cmd.get("codigo_pdv") or "").strip(),
+                nombre_pdv=str(cmd.get("nombre_pdv") or "").strip(),
+                subzona=str(cmd.get("subzona") or "").strip(),
+                direccion=str(cmd.get("direccion") or "").strip(),
+            )
+            saved_pv = catalog.upsert_item(pv, csv_path=processor.settings.puntos_venta_path)
+            log.info("PDV guardado en catálogo [%s] %s - %s", saved_pv.zona, saved_pv.codigo_pdv, saved_pv.nombre_pdv)
+            return {
+                "type": "catalog_saved",
+                "id": req_id,
+                "item": {
+                    "zona": saved_pv.zona,
+                    "codigo_pdv": saved_pv.codigo_pdv,
+                    "nombre_pdv": saved_pv.nombre_pdv,
+                    "subzona": saved_pv.subzona,
+                    "direccion": saved_pv.direccion,
+                },
+            }
+
+        if action == "delete_catalog_pdv":
+            catalog = getattr(processor, "puntos_venta", None)
+            if catalog is None:
+                raise RuntimeError("Catálogo de puntos de venta no disponible.")
+            zona = str(cmd.get("zona") or "").strip()
+            codigo_pdv = str(cmd.get("codigo_pdv") or "").strip()
+            if not zona or not codigo_pdv:
+                raise ValueError("Se requieren 'zona' y 'codigo_pdv' para eliminar un punto de venta.")
+            ok = catalog.delete_item(zona, codigo_pdv, csv_path=processor.settings.puntos_venta_path)
+            if ok:
+                log.info("PDV eliminado del catálogo [%s] %s", zona, codigo_pdv)
+            return {
+                "type": "catalog_deleted",
+                "id": req_id,
+                "ok": ok,
+            }
+
         return {
             "type": "error",
             "id": req_id,
@@ -431,14 +503,35 @@ def handle_command(
         }
 
 
+def _mask_secret_hint(secret: str) -> str:
+    clean = str(secret or "").strip()
+    if not clean:
+        return ""
+    if len(clean) >= 6:
+        return f"***{clean[-4:]}"
+    return "***"
+
+
 def build_ready_config(settings: Settings) -> dict[str, Any]:
     """Construye la configuración saneada enviada a Node.js (sin credenciales de BD ni API)."""
+    wa_groups = settings.wa_groups or {}
+    wa_group_servired = next((name for name, z in wa_groups.items() if str(z) == "39628"), "")
+    wa_group_multired = next((name for name, z in wa_groups.items() if str(z) == "39627"), "")
+    gemini_models = list(FALLBACK_GEMINI_MODELS)
+    if settings.gemini_model and settings.gemini_model not in gemini_models:
+        gemini_models.insert(0, settings.gemini_model)
+
     return {
         "backend_mode": settings.backend_mode,
         "bot_db_user_label": settings.bot_db_user_label,
         "dry_run": settings.dry_run,
         "gemini_model": settings.gemini_model,
-        "wa_groups": settings.wa_groups,
+        "gemini_api_key_configured": bool(settings.gemini_api_key),
+        "gemini_api_key_hint": _mask_secret_hint(settings.gemini_api_key),
+        "available_gemini_models": gemini_models,
+        "wa_groups": wa_groups,
+        "wa_group_servired": wa_group_servired,
+        "wa_group_multired": wa_group_multired,
         "wa_process_own_photos": settings.wa_process_own_photos,
         "wa_reply_in_dry_run": settings.wa_reply_in_dry_run,
         "wa_alert_phone": settings.wa_alert_phone,
@@ -468,11 +561,13 @@ def main() -> int:
     settings.ensure_dirs()
     configure_worker_logging(settings.logs_dir)
 
+    storage = AuditStorage(settings.db_path)
+    settings = storage.apply_settings_overrides(settings)
+
     logger.info("Backend de consultas/registro: %s", "BD directa Oracle+MySQL" if settings.backend_mode == "db" else "Control de Anulados Web")
     client = create_backend_client(settings)
     client.login()
 
-    storage = AuditStorage(settings.db_path)
     processor = AnnulmentProcessor(settings=settings, client=client, storage=storage)
 
     emit_json({"type": "ready", "config": build_ready_config(settings)})

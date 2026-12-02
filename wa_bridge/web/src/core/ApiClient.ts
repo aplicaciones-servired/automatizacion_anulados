@@ -1,7 +1,9 @@
 import type {
   AlertSettings,
   AuthMeResponse,
+  BotConfig,
   BotStatus,
+  CatalogItem,
   CatalogResponse,
   ControlAction,
   CreateLearningPayload,
@@ -16,7 +18,9 @@ import type {
   ReprocessRecordPayload,
   ResolveRecordPayload,
   SaveAlertSettingsPayload,
+  SaveBotSettingsPayload,
   StatsResponse,
+  UpsertCatalogPayload,
 } from "../types/api.js";
 
 export class ApiClient {
@@ -142,6 +146,23 @@ export class ApiClient {
     return this.request(`/api/catalog?${qs.toString()}`);
   }
 
+  upsertCatalogPdv(payload: UpsertCatalogPayload): Promise<{ ok: boolean; item: CatalogItem | null }> {
+    return this.request("/api/catalog", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  deleteCatalogPdv(zona: string, codigoPdv: string): Promise<{ ok: boolean }> {
+    const qs = new URLSearchParams({
+      zona,
+      codigo_pdv: codigoPdv,
+    });
+    return this.request(`/api/catalog?${qs.toString()}`, {
+      method: "DELETE",
+    });
+  }
+
   getLearning(params: { tipo?: string; zona?: string; limit?: number }): Promise<LearningResponse> {
     const qs = new URLSearchParams({
       tipo: params.tipo || "",
@@ -181,6 +202,17 @@ export class ApiClient {
 
   saveAlertSettings(payload: SaveAlertSettingsPayload): Promise<{ ok: boolean; settings: AlertSettings }> {
     return this.request("/api/settings/alerts", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  getBotSettings(): Promise<{ config: BotConfig }> {
+    return this.request("/api/settings/bot");
+  }
+
+  saveBotSettings(payload: SaveBotSettingsPayload): Promise<{ ok: boolean; config: BotConfig }> {
+    return this.request("/api/settings/bot", {
       method: "POST",
       body: JSON.stringify(payload),
     });

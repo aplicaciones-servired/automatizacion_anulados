@@ -45,10 +45,20 @@ export class DashboardApp {
     );
     this.dailyView = new DailyView(this.api, this.toast);
     this.chartsView = new ChartsView(this.api, this.toast);
-    this.recordsView = new RecordsView(this.api, (recent) => this.panelView.renderRecent(recent));
+    this.recordsView = new RecordsView(this.api, this.toast, (recent) => this.panelView.renderRecent(recent));
     this.logsView = new LogsView(this.api);
     this.learningView = new LearningView(this.api, this.toast);
-    this.configView = new ConfigView(this.api, this.toast, () => this.status);
+    this.configView = new ConfigView({
+      api: this.api,
+      toast: this.toast,
+      getStatus: () => this.status,
+      onConfigSaved: async () => {
+        await this.loadStatus();
+      },
+      onCatalogChanged: () => {
+        this.learningView.invalidateCatalogCache();
+      },
+    });
 
     this.views = new Map<TabId, BaseView>([
       ["panel", this.panelView],
