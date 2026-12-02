@@ -12,6 +12,7 @@ import { DailyView } from "./views/DailyView.js";
 import { LearningView } from "./views/LearningView.js";
 import { LogsView } from "./views/LogsView.js";
 import { PanelView } from "./views/PanelView.js";
+import { PhotoToolView } from "./views/PhotoToolView.js";
 import { RecordsView } from "./views/RecordsView.js";
 
 export class DashboardApp {
@@ -27,6 +28,7 @@ export class DashboardApp {
   private readonly dailyView: DailyView;
   private readonly chartsView: ChartsView;
   private readonly recordsView: RecordsView;
+  private readonly photoToolView: PhotoToolView;
   private readonly logsView: LogsView;
   private readonly learningView: LearningView;
   private readonly configView: ConfigView;
@@ -46,6 +48,16 @@ export class DashboardApp {
     this.dailyView = new DailyView(this.api, this.toast);
     this.chartsView = new ChartsView(this.api, this.toast);
     this.recordsView = new RecordsView(this.api, this.toast, (recent) => this.panelView.renderRecent(recent));
+    this.photoToolView = new PhotoToolView({
+      api: this.api,
+      toast: this.toast,
+      isActiveTab: () => this.activeTab === "photo",
+      onProcessed: async () => {
+        await this.loadStats();
+        await this.recordsView.load();
+        await this.learningView.refreshBadge();
+      },
+    });
     this.logsView = new LogsView(this.api);
     this.learningView = new LearningView(this.api, this.toast);
     this.configView = new ConfigView({
@@ -65,6 +77,7 @@ export class DashboardApp {
       ["daily", this.dailyView],
       ["charts", this.chartsView],
       ["records", this.recordsView],
+      ["photo", this.photoToolView],
       ["logs", this.logsView],
       ["learning", this.learningView],
       ["config", this.configView],

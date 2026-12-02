@@ -115,6 +115,11 @@ def handle_command(
             wa_message_id_raw = cmd.get("wa_message_id")
             wa_message_id = str(wa_message_id_raw).strip() if wa_message_id_raw else None
             persist = bool(cmd.get("persist", True))
+            dry_run_override = (
+                bool(cmd["dry_run_override"])
+                if "dry_run_override" in cmd and cmd["dry_run_override"] is not None
+                else None
+            )
 
             outcomes, reply_text = processor.process_message(
                 zona=zona,
@@ -124,6 +129,7 @@ def handle_command(
                 foto_path=Path(foto_path_raw),
                 wa_message_id=wa_message_id,
                 persist=persist,
+                dry_run_override=dry_run_override,
             )
 
             for outcome in outcomes:

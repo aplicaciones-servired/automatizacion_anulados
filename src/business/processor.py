@@ -183,6 +183,7 @@ class AnnulmentProcessor:
         foto_path: Path,
         wa_message_id: str | None = None,
         persist: bool = True,
+        dry_run_override: bool | None = None,
     ) -> tuple[list[ProcessOutcome], str]:
         """Procesa una foto que puede contener 1 o varios formularios y retorna `(outcomes, reply_text)`."""
         empresa = ZONA_NAMES.get(zona, zona)
@@ -271,6 +272,7 @@ class AnnulmentProcessor:
                 wa_message_id=item_msg_id,
                 override_extraction=ticket,
                 persist=persist,
+                dry_run_override=dry_run_override,
             )
             outcomes.append(outcome)
 
@@ -288,6 +290,7 @@ class AnnulmentProcessor:
         override_extraction: ExtractedTicket | None = None,
         persist: bool = True,
         require_price_match_override: bool | None = None,
+        dry_run_override: bool | None = None,
     ) -> ProcessOutcome:
         empresa = ZONA_NAMES.get(zona, zona)
 
@@ -541,13 +544,14 @@ class AnnulmentProcessor:
                 self.storage.increment_learning_hit(int(learned_pdv["id"]))
         obs_final = format_observacion(validation.observaciones, pv_raw, matched_pv)
 
+        effective_dry_run = self.settings.dry_run if dry_run_override is None else bool(dry_run_override)
         try:
             ok, codigo, payload, msg = self.client.registrar_anulacion(
                 lookup,
                 motivo=validation.motivo,
                 nota=validation.nota,
                 observaciones=obs_final,
-                dry_run=self.settings.dry_run,
+                dry_run=effective_dry_run,
             )
         except Exception as exc:
             outcome = ProcessOutcome(
@@ -567,7 +571,7 @@ class AnnulmentProcessor:
                 self._save(outcome, wa_message_id, grupo, remitente, foto_path, texto_mensaje)
             return outcome
 
-        estado = "DRY_RUN" if self.settings.dry_run else ("ANULADO" if ok else "ERROR")
+        estado = "DRY_RUN" if effective_dry_run else ("ANULADO" if ok else "ERROR")
         outcome = ProcessOutcome(
             estado=estado,
             zona=zona,

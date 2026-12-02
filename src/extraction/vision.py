@@ -97,8 +97,10 @@ _ITEM_SCHEMA = {
         "valor_foto": {
             "type": "integer",
             "description": (
-                "Precio exacto por formulario en pesos colombianos (ej. TOTAL $9,000 -> 9000, "
-                "valor: $ 2380 -> 2380, 'Valor: 5.000 c/u' -> 5000 para cada formulario). 0 si no es legible."
+                "Precio TOTAL exacto por formulario en pesos colombianos tomado de Total$ / Tot$ / TOTAL $ "
+                "(verificando Sub$ + Iva$ = Total$), incluso si esta encerrado en un circulo o resaltado "
+                "(ej. Total$8,000 -> 8000, TOTAL $9,000 -> 9000, valor: $ 2380 -> 2380, 'Valor: 5.000 c/u' -> 5000). "
+                "NUNCA sumes unicamente las filas de Valor de Nro.Juego ignorando multiples loterias. 0 si no es legible."
             ),
         },
         "cedula_foto": {
@@ -124,7 +126,8 @@ _ITEM_SCHEMA = {
             "type": "string",
             "description": (
                 "Transcripcion literal de la palabra ANULADO, ANULADA, ANULADOS, ANULAR o ANULACION si aparece "
-                "escrita a mano (incluyendo letra cursiva, trazo fino, diagonal, vertical o escrita directamente "
+                "escrita a mano (sola o dentro de una frase en la nota como 'Anular porque no imprimio' o 'Para anular', "
+                "incluyendo letra cursiva, trazo fino, diagonal, vertical o escrita directamente "
                 "ENCIMA del texto impreso como F.V, F.S, Frm, ID.TRA, TER o apuestas) o sellada sobre el papel en la foto. "
                 "Cadena vacia si no aparece en la foto."
             ),
@@ -192,7 +195,7 @@ Reglas de lectura de la foto:
    - En notas manuscritas (`NO IMPRESO`): la asesora escribe `Id: G1S-0004957196`, `G1M-0005309967`, `2000238463620`, `1000633507833`, etc. En letra manuscrita `G` puede parecer `6` y `1` puede parecer trazado inclinado o `I`; los prefijos validos de `serie` son UNICAMENTE `G1S`, `G1M`, `100` o `200` seguidos de 10 digitos.
    - **MULTIPLES FORMULARIOS EN UNA FOTO**: Si en la misma foto hay varios formularios independientes (por ejemplo 2, 4, 6 o mas colillas completas acomodadas en cuadricula o fila, como lotes de Quincenazos o Domingueros, incluso con "ANULADO" rayado encima), devuelve **un objeto en `formularios` por cada colilla visible**, leyendo el `Id:100...` / `Id:200...` / `ID:` de cada una, su `valor_foto` individual (ej. `Tot$4000`/`QZO 4000` -> `4000`, `Tot$2000`/`4DM 2000` -> `2000`, `valor 2400` -> `2400`, `5.000 c/u` -> `5000`), `cedula_foto`, `motivo`, `nota` y `observaciones`. Si en algun tiquete particular el rayado tapa un digito del `Id:` o el precio, pon `confianza` menor a 0.50 SOLO en ese tiquete y lee con normalidad los demas tiquetes nítidos.
    - **UN SOLO FORMULARIO CORTADO O PARTIDO EN DOS PEDAZOS**: Cuando se acaba el rollo o el tiquete se rompe/corta en dos mitades puestas una debajo o al lado de la otra (por ejemplo, la parte superior con `V:`, `ID: G1S/G1M/100/200`, `F.V:`, `ID.TRA:` y la parte inferior con `Frm: MYS...`, `TER:`, las apuestas, `Total$...`, sin un segundo `ID:` de serie propio), **NO son dos formularios sino UNO SOLO**. Devuelve un único objeto en `formularios` combinando los datos de ambas mitades (la serie/número de la parte superior junto con el valor, lotería y la marca `ANULADO`/`ANULAR` que aparezca en cualquiera de las dos partes o cruzando el corte). Solo devuelve 2 o más elementos cuando existan 2 o más colillas independientes con su propio encabezado o nota manuscrita independiente.
-2. Lee con total precision el **precio/valor** (`TOTAL $9,000` -> `9000`, `Tot$4000` / `QZO 4000` -> `4000`, `Tot$2000` / `4DM 2000` -> `2000`, `valor 2400` -> `2400`, `Total$1,680` -> `1680`, `valor: $ 2380` -> `2380`, `Valor: 5.000 c/u` -> `5000`) y la cedula (`V:700534187`, `V:1002987941`, `V:1032386540`, `1.059.238.467`, `CC 1243138673`, etc.), ya que el sistema validara que serie y precio coincidan exactamente antes de anular.
+2. Lee con total precision el **precio/valor TOTAL** (`Total$8,000` -> `8000`, `TOTAL $9,000` -> `9000`, `Tot$4000` / `QZO 4000` -> `4000`, `Tot$2000` / `4DM 2000` -> `2000`, `valor 2400` -> `2400`, `Total$1,680` -> `1680`, `valor: $ 2380` -> `2380`, `Valor: 5.000 c/u` -> `5000`) y la cedula (`V:700534187`, `V:1002987941`, `V:1032386540`, `1.059.238.467`, `CC 1243138673`, etc.), ya que el sistema validara que serie y precio coincidan exactamente antes de anular. **CRITICO sobre `Total$`**: usa siempre la cifra de `Total$` / `TOTAL $` (confirmando `Sub$ + Iva$ = Total$`), incluso cuando este encerrada en un circulo o subrayada con lapicero; **NUNCA** sumes solo las filas de `Valor` de los juegos (`500+500+500+500=2000`) ignorando que el formulario juega en varias loterias (por ejemplo `VALLE-MANIZ-CHNOC-CAFNO`, donde 4 loterias × $2.000 = `Total$8,000`).
 3. Clasifica `motivo` y `nota` combinando la foto y el texto del mensaje:
    - Si dice `No imprimio` (escrito a mano en papel en blanco con los datos escritos o por mensaje):
      motivo = `NO IMPRESO`, nota = `No imprimio la serie` (NO uses `EN BLANCO` cuando dice `No imprimio`).
@@ -211,7 +214,7 @@ Reglas de lectura de la foto:
      motivo = `BIEN IMPRESO`, y nota = `Error en la loteria` o `Error en el valor del formulario` o `Error en el numero de serie` segun corresponda.
 4. Si un dato es dudoso o ilegible, o si el texto de WhatsApp indica una serie o un precio distinto al visible en la foto, NO lo inventes: pon `confianza` menor a 0.50 y explicalo en `explicacion`.
 5. Si en la foto (manuscrito) o en el texto de WhatsApp aparece el nombre o numero del punto de venta (ej. 'Portal Jamundi 2', 'Carbonero', 'Punto 88', 'Pto 27', 'Terranova 3'), escribelo tal cual en `punto_venta_foto` (sin incluir el nombre del vendedor ni la cedula). Si no aparece, deja cadena vacia.
-6. **MARCA OBLIGATORIA "ANULADO" / "ANULAR" EN LA FOTO (`texto_marca_anulado` y `tiene_marca_anulado`)**: Revisa con mucho cuidado toda la **imagen** —parte superior, parte media, parte inferior y copias repetidas— buscando letra **imprenta o CURSIVA, en trazo fino o grueso, escrita en sentido horizontal, vertical o diagonal, incluso escrita DIRECTAMENTE ENCIMA del texto impreso** (`F.V`, `F.S`, `Frm`, `ID.TRA`, `TER`, nombre de lotería o columnas de apuestas) con lapicero/marcador/lápiz o sello diciendo `ANULADO`, `ANULADA`, `ANULADOS`, `ANULAR` o `ANULACIÓN`. Si un formulario está cortado o partido en dos pedazos y la palabra `ANULADO`/`ANULAR` aparece en cualquiera de sus mitades o cruzando el corte entre ambas, marca `tiene_marca_anulado = true` para ese formulario. Si hay varios formularios independientes en la misma foto, evalua cada uno (o si la palabra cruza claramente el grupo de tiquetes). Transcribe primero la palabra encontrada en `texto_marca_anulado` (o `""` si no está) y pon `tiene_marca_anulado = true` SOLO si alguna de esas palabras es visible fisicamente dentro de la foto; si no esta escrita sobre el formulario en la foto, pon `tiene_marca_anulado = false` aunque el texto del mensaje de WhatsApp diga "anular" o "anulado".
+6. **MARCA OBLIGATORIA "ANULADO" / "ANULAR" EN LA FOTO (`texto_marca_anulado` y `tiene_marca_anulado`)**: Revisa con mucho cuidado toda la **imagen** —parte superior, parte media, parte inferior y copias repetidas— buscando letra **imprenta o CURSIVA, en trazo fino o grueso, escrita en sentido horizontal, vertical o diagonal, incluso escrita DIRECTAMENTE ENCIMA del texto impreso** (`F.V`, `F.S`, `Frm`, `ID.TRA`, `TER`, nombre de lotería o columnas de apuestas) con lapicero/marcador/lápiz o sello diciendo `ANULADO`, `ANULADA`, `ANULADOS`, `ANULAR` o `ANULACIÓN`. Cuenta **tanto si está escrita sola** como si aparece **dentro de una frase manuscrita en el papel** (por ejemplo `"Anular porque no imprimio"` o `"Para anular"`). Si un formulario está cortado o partido en dos pedazos y la palabra `ANULADO`/`ANULAR` aparece en cualquiera de sus mitades o cruzando el corte entre ambas, marca `tiene_marca_anulado = true` para ese formulario. Si hay varios formularios independientes en la misma foto, evalua cada uno (o si la palabra cruza claramente el grupo de tiquetes). Transcribe primero la palabra encontrada en `texto_marca_anulado` (o `""` si no está) y pon `tiene_marca_anulado = true` SOLO si alguna de esas palabras es visible fisicamente dentro de la foto; si no esta escrita sobre el formulario en la foto, pon `tiene_marca_anulado = false` aunque el texto del mensaje de WhatsApp diga "anular" o "anulado".
 
 Responde unicamente con el JSON solicitado."""
 
@@ -547,7 +550,7 @@ _ANULADO_MARK_CHECK_SCHEMA = {
     "required": ["manuscritos_visibles", "texto_marca_anulado", "tiene_marca_anulado"],
 }
 
-_ANULADO_MARK_CHECK_PROMPT = """Inspecciona EXCLUSIVAMENTE la imagen adjunta buscando si sobre el formulario o papel fisico aparece escrita a mano (de cualquier forma: letra imprenta o CURSIVA, trazo fino o grueso, horizontal, vertical o diagonal, incluso escrita DIRECTAMENTE ENCIMA del texto impreso como F.V, F.S, Frm, ID.TRA, TER, loteria o columnas de apuestas) o sellada la palabra ANULADO, ANULADA, ANULADOS, ANULAR o ANULACION.
+_ANULADO_MARK_CHECK_PROMPT = """Inspecciona EXCLUSIVAMENTE la imagen adjunta buscando si sobre el formulario o papel fisico aparece escrita a mano (de cualquier forma: sola o dentro de una frase como "Anular porque no imprimio" o "Para anular", en letra imprenta o CURSIVA, trazo fino o grueso, horizontal, vertical o diagonal, incluso escrita DIRECTAMENTE ENCIMA del texto impreso como F.V, F.S, Frm, ID.TRA, TER, loteria o columnas de apuestas) o sellada la palabra ANULADO, ANULADA, ANULADOS, ANULAR o ANULACION.
 
 Revisa con especial atencion toda el area del papel (parte superior, parte media, parte inferior y copias repetidas), porque muchas veces escriben "Anulado" en cursiva rapida atravesando lineas impresas con tinta azul o negra.
 Primero transcribe en `manuscritos_visibles` todos los textos manuscritos o rayones con letras que observes sobre la colilla, luego llena `texto_marca_anulado` con la palabra encontrada (o "" si realmente no hay ninguna) y responde `tiene_marca_anulado`."""
@@ -561,9 +564,18 @@ def _verify_anulado_mark_with_gemini(
 ) -> tuple[bool, str]:
     """Segunda verificación visual enfocada en trazos manuscritos finos cuando la pasada 1 no detecta marca."""
     ordered = _ordered_models_with_cooldown(preferred_model)
-    non_lite = [m for m in ordered if "lite" not in m.lower()]
-    lite = [m for m in ordered if "lite" in m.lower()]
-    candidates = (non_lite + lite)[:2]
+    first_non_lite = next(
+        (m for m in ordered if "lite" not in m.lower() and m != preferred_model),
+        None,
+    )
+    candidates: list[str] = []
+    if first_non_lite:
+        candidates.append(first_non_lite)
+    if preferred_model and preferred_model not in candidates:
+        candidates.append(preferred_model)
+    for m in ordered:
+        if m not in candidates:
+            candidates.append(m)
     if not candidates:
         return (False, "")
 
@@ -594,7 +606,7 @@ def _verify_anulado_mark_with_gemini(
                 "https://generativelanguage.googleapis.com/v1beta/interactions",
                 headers=headers,
                 json=payload,
-                timeout=30,
+                timeout=20,
             )
         except requests.RequestException as exc:
             logger.debug("Segunda verificación de marca en %s omitida por red: %s", candidate_model, exc)
@@ -623,6 +635,8 @@ def _verify_anulado_mark_with_gemini(
                 else _RPM_QUOTA_COOLDOWN_SECONDS
             )
             _MODEL_COOLDOWN_UNTIL[candidate_model] = time.monotonic() + cooldown
+        elif resp.status_code >= 500:
+            _MODEL_COOLDOWN_UNTIL[candidate_model] = time.monotonic() + _RPM_QUOTA_COOLDOWN_SECONDS
 
     return (False, "")
 

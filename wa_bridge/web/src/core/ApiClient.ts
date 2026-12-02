@@ -12,6 +12,8 @@ import type {
   LearningRule,
   LogsResponse,
   ManualAnnulPayload,
+  ProcessWebPhotoPayload,
+  ProcessWebPhotoResponse,
   RecordActionResponse,
   RecordItem,
   RecordsResponse,
@@ -213,6 +215,13 @@ export class ApiClient {
 
   saveBotSettings(payload: SaveBotSettingsPayload): Promise<{ ok: boolean; config: BotConfig }> {
     return this.request("/api/settings/bot", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  processWebPhoto(payload: ProcessWebPhotoPayload): Promise<ProcessWebPhotoResponse> {
+    return this.request("/api/tools/process-photo", {
       method: "POST",
       body: JSON.stringify(payload),
     });

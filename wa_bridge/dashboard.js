@@ -185,6 +185,24 @@ function csvEscape(value) {
   return str;
 }
 
+function parseImageDataUrl(dataUrl) {
+  const raw = String(dataUrl || '').trim();
+  const match = /^data:image\/(jpeg|jpg|png|webp);base64,([A-Za-z0-9+/=\r\n]+)$/i.exec(raw);
+  if (!match) {
+    throw new Error('Formato de imagen inválido. Use PNG, JPG o WEBP.');
+  }
+  const subType = match[1].toLowerCase();
+  const ext = subType === 'png' ? '.png' : subType === 'webp' ? '.webp' : '.jpg';
+  const buffer = Buffer.from(match[2].replace(/\s+/g, ''), 'base64');
+  if (!buffer.length) {
+    throw new Error('La imagen enviada está vacía.');
+  }
+  if (buffer.length > 12 * 1024 * 1024) {
+    throw new Error('La imagen supera el tamaño máximo permitido (12 MB).');
+  }
+  return { buffer, ext };
+}
+
 function sanitizeConfig(config) {
   const waGroups = config.wa_groups || {};
   const waGroupServired =
@@ -669,6 +687,63 @@ function createDashboardServer({ config, worker, getBotState, actions }) {
           return;
         }
         sendJson(res, 200, resp.record);
+        return;
+      }
+
+      if (method === 'POST' && pathname === '/api/tools/process-photo') {
+        const body = await readJsonBody(req, 18 * 1024 * 1024);
+        const zona = String(body.zona || '').trim();
+        if (zona !== '39628' && zona !== '39627') {
+          sendJson(res, 400, { error: 'Zona inválida. Seleccione 39628 (SERVIRED) o 39627 (MULTIRED).' });
+          return;
+        }
+        const simulate = Boolean(body.simulate);
+        const { buffer, ext } = parseImageDataUrl(body.image_data_url);
+        const fotosDir = path.resolve(config.fotos_dir);
+        fs.mkdirSync(fotosDir, { recursive: true });
+        const uniqueId = `${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+        const fileName = `web_${uniqueId}${ext}`;
+        const savedPath = path.join(fotosDir, fileName);
+        fs.writeFileSync(savedPath, buffer);
+
+        let resp;
+        try {
+          resp = await worker.sendCommand({
+            cmd: 'process_photo',
+            zona,
+            grupo: simulate ? 'PRUEBA WEB' : 'PANEL WEB',
+            remitente: 'Panel Web',
+            texto_mensaje: String(body.texto_mensaje || ''),
+            foto_path: savedPath,
+            wa_message_id: simulate ? null : `web:${uniqueId}`,
+            persist: !simulate,
+            dry_run_override: simulate ? true : null,
+          });
+        } finally {
+          if (simulate) {
+            try {
+              if (fs.existsSync(savedPath)) fs.unlinkSync(savedPath);
+            } catch {
+              // ignore temp cleanup errors
+            }
+          }
+        }
+
+        if (!simulate) {
+          broadcast('record_processed', {
+            grupo: 'PANEL WEB',
+            zona,
+            outcomes: resp.outcomes || [],
+          });
+        }
+
+        sendJson(res, 200, {
+          ok: true,
+          simulate,
+          foto_name: simulate ? '' : fileName,
+          reply_text: resp.reply_text || '',
+          outcomes: resp.outcomes || [],
+        });
         return;
       }
 

@@ -24,7 +24,7 @@ export const VALID_NOTAS: readonly string[] = [
   "Otros",
 ];
 
-export type TabId = "panel" | "daily" | "charts" | "records" | "logs" | "learning" | "config";
+export type TabId = "panel" | "daily" | "charts" | "records" | "photo" | "logs" | "learning" | "config";
 export type ControlAction = "pause" | "resume" | "catchup" | "restart" | "logout";
 export type ToastKind = "info" | "ok" | "warn" | "err";
 export type LearningTipo = "instruccion" | "motivo_patron" | "pdv_alias" | "ignorar_patron";
@@ -175,10 +175,32 @@ export interface WaReplyResult {
 export interface ProcessOutcomeItem {
   record_id?: number | null;
   estado: string;
+  zona?: string;
+  empresa?: string;
   serie?: string;
   numero?: string;
+  motivo?: string;
+  nota?: string;
+  observaciones?: string;
+  valor?: number | null;
   codigo_generado?: string | null;
   detalle?: string;
+  reply_text?: string;
+}
+
+export interface ProcessWebPhotoPayload {
+  zona: string;
+  texto_mensaje?: string;
+  image_data_url: string;
+  simulate?: boolean;
+}
+
+export interface ProcessWebPhotoResponse {
+  ok: boolean;
+  simulate: boolean;
+  foto_name?: string;
+  reply_text?: string;
+  outcomes: ProcessOutcomeItem[];
 }
 
 export interface ReprocessRecordPayload {

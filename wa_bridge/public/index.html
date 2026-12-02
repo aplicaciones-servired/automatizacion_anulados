@@ -100,6 +100,10 @@
             <span id="nav-pending-count" class="nav-badge hidden" style="background: var(--warn-soft); color: var(--warn);" title="Pendientes por resolver">0</span>
             <span id="nav-records-count" class="nav-badge">0</span>
           </button>
+          <button class="nav-btn" data-tab="photo">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+            <span class="nav-label">Anular foto</span>
+          </button>
           <button class="nav-btn" data-tab="logs">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
             <span class="nav-label">Logs en vivo</span>
@@ -448,6 +452,68 @@
               <button id="btn-prev-page" class="btn btn-sm">← Anterior</button>
               <span id="page-label" class="muted" style="font-size: 12.5px;">Página 1</span>
               <button id="btn-next-page" class="btn btn-sm">Siguiente →</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB 3B: ANULAR FOTO DESDE WEB -->
+        <section id="tab-photo" class="tab-section stack hidden">
+          <div class="grid-2" style="align-items: start;">
+            <div class="card stack" style="gap: 14px;">
+              <div class="card-head" style="margin-bottom: 0;">
+                <div>
+                  <h3 class="card-title">Pegar o subir imágenes</h3>
+                  <p class="muted" style="margin: 4px 0 0; font-size: 12.5px;">
+                    Pega capturas directamente con <kbd class="mono">Ctrl+V</kbd>, arrastra fotos o selecciónalas desde tu equipo.
+                  </p>
+                </div>
+                <span id="photo-queue-badge" class="pill pill-muted">0 en cola</span>
+              </div>
+
+              <div id="photo-dropzone" class="photo-dropzone" tabindex="0" role="button" aria-label="Pegar, arrastrar o seleccionar imágenes">
+                <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" style="color: var(--primary);">
+                  <rect x="3" y="3" width="18" height="18" rx="2" />
+                  <circle cx="8.5" cy="8.5" r="1.5" />
+                  <polyline points="21 15 16 10 5 21" />
+                </svg>
+                <div style="font-weight: 700; font-size: 14px;">Haz clic, arrastra fotos o presiona Ctrl + V para pegar</div>
+                <div class="muted" style="font-size: 12px;">Soporta JPG, PNG y WEBP (1 o varias imágenes a la vez, máx. 12 MB c/u)</div>
+              </div>
+              <input id="photo-file-input" type="file" accept="image/*" multiple class="hidden" />
+
+              <div id="photo-queue-list" class="photo-queue-grid hidden"></div>
+
+              <div class="grid-2" style="gap: 10px;">
+                <div>
+                  <label class="field-label" for="photo-zona">Empresa / Zona</label>
+                  <select id="photo-zona" class="select">
+                    <option value="39628">39628 · SERVIRED</option>
+                    <option value="39627">39627 · MULTIRED</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="field-label" for="photo-texto">Texto adicional (opcional)</label>
+                  <input id="photo-texto" class="input" placeholder="Ej: se acabo el rollo, $5000, Pto 27..." />
+                </div>
+              </div>
+
+              <div class="toolbar" style="justify-content: flex-start;">
+                <button id="btn-photo-annul" class="btn btn-primary" disabled>Procesar y anular</button>
+                <button id="btn-photo-simulate" class="btn btn-warn" disabled title="Ejecuta Gemini Vision, consulta Oracle/MySQL y todas las reglas SIN anular en BD ni guardar en historial">Solo probar (simular)</button>
+                <button id="btn-photo-clear" class="btn" disabled>Limpiar cola</button>
+              </div>
+            </div>
+
+            <div class="card stack" style="gap: 12px;">
+              <div class="card-head" style="margin-bottom: 0;">
+                <h3 class="card-title">Resultado de análisis y anulación</h3>
+                <span id="photo-progress" class="muted" style="font-size: 12.5px;">Listo</span>
+              </div>
+              <div id="photo-results" class="stack" style="gap: 12px;">
+                <div class="muted" style="padding: 24px 12px; text-align: center; font-size: 13px;">
+                  Pega o sube una foto de formulario y presiona <strong>Procesar y anular</strong> o <strong>Solo probar (simular)</strong>.
+                </div>
+              </div>
             </div>
           </div>
         </section>

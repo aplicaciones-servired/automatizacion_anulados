@@ -709,14 +709,28 @@ class VisionFailoverTests(unittest.TestCase):
             self.assertEqual(mock_post_two.call_count, 1)
             self.assertFalse(two_batch.formularios[0].tiene_marca_anulado)
 
-            # Si la pasada 2 falla con 503, retorna tiene_marca_anulado=False sin lanzar excepción
+            # Cuando pasada 1 usa gemini-3.5-flash-lite y el no-lite de pasada 2 devuelve 503,
+            # hace failover a gemini-3.5-flash-lite y confirma la marca
+            reset_gemini_model_cooldowns()
             resp_503 = MagicMock(status_code=503, text='{"error":{"code":"service_unavailable"}}')
             with patch(
                 "src.extraction.vision.requests.post",
-                side_effect=[pass1_unmarked, resp_503, resp_503],
+                side_effect=[pass1_unmarked, resp_503, pass2_confirmed],
+            ) as mock_post_failover:
+                failover_batch = extract_batch_with_gemini(img_path, "", api_key="test-key", model="gemini-3.5-flash-lite")
+            self.assertEqual(mock_post_failover.call_count, 3)
+            self.assertEqual(mock_post_failover.call_args_list[1].kwargs["json"]["model"], "gemini-4-hydrogen")
+            self.assertEqual(mock_post_failover.call_args_list[2].kwargs["json"]["model"], "gemini-3.5-flash-lite")
+            self.assertTrue(failover_batch.formularios[0].tiene_marca_anulado)
+
+            # Si todos los candidatos de pasada 2 fallan con 503, retorna tiene_marca_anulado=False sin lanzar excepción
+            reset_gemini_model_cooldowns()
+            with patch(
+                "src.extraction.vision.requests.post",
+                side_effect=[pass1_unmarked, resp_503, resp_503, resp_503, resp_503, resp_503],
             ) as mock_post_err:
                 fallback_batch = extract_batch_with_gemini(img_path, "", api_key="test-key", model="gemini-4-hydrogen")
-            self.assertEqual(mock_post_err.call_count, 3)
+            self.assertEqual(mock_post_err.call_count, 6)
             self.assertFalse(fallback_batch.formularios[0].tiene_marca_anulado)
 
 
@@ -1525,7 +1539,101 @@ class BridgeWorkerTests(unittest.TestCase):
             foto_path=Path("data/fotos/test.jpg"),
             wa_message_id="wa-7",
             persist=True,
+            dry_run_override=None,
         )
+
+    def test_process_photo_dry_run_override_simulates_without_persisting_and_real_annuls(self) -> None:
+        from src.transport.bridge_worker import handle_command
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".env").write_text("DRY_RUN=false\nREQUIRE_PRICE_MATCH=true\n", encoding="utf-8")
+            settings = _load_isolated_settings(root)
+            foto = root / "web_photo.jpg"
+            Image.new("RGB", (40, 40), color="white").save(foto)
+
+            storage = AuditStorage(root / "web_photo.db")
+            client = MagicMock()
+            client.buscar_formulario.return_value = LookupResult(
+                found=True,
+                can_annul=True,
+                zona="39628",
+                serie="G1S",
+                numero="0005046515",
+                serie_completa="G1S0005046515",
+                fecha_sorteo="31/12/2099",
+                hora_final="23:00:00",
+                valor=5000.0,
+                documento="1112467115",
+                modal_fields={"es_exento_minimo": "0"},
+            )
+            client.registrar_anulacion.return_value = (True, "29001", {"mock": "1"}, "Anulación OK")
+            processor = AnnulmentProcessor(settings=settings, client=client, storage=storage)
+
+            good_batch = ExtractedBatch(
+                es_anulacion=True,
+                explicacion="Nota leida",
+                formularios=[
+                    ExtractedTicket(
+                        es_anulacion=True,
+                        tiene_marca_anulado=True,
+                        serie="G1S",
+                        numero="0005046515",
+                        motivo="NO IMPRESO",
+                        nota="No imprimio la serie",
+                        observaciones="NO IMPRIMIO",
+                        valor_foto=5000,
+                        confianza=0.95,
+                    )
+                ],
+                motor="gemini:test",
+            )
+
+            with patch("src.business.processor.extract_tickets_batch", return_value=good_batch):
+                sim_res = handle_command(
+                    {
+                        "id": 401,
+                        "cmd": "process_photo",
+                        "zona": "39628",
+                        "grupo": "PRUEBA WEB",
+                        "remitente": "Panel Web",
+                        "texto_mensaje": "$5000",
+                        "foto_path": str(foto),
+                        "wa_message_id": None,
+                        "persist": False,
+                        "dry_run_override": True,
+                    },
+                    processor,
+                )
+
+            self.assertEqual(sim_res["type"], "result")
+            self.assertEqual(sim_res["outcomes"][0]["estado"], "DRY_RUN")
+            self.assertEqual(storage.get_stats()["total"], 0)
+            self.assertTrue(client.registrar_anulacion.call_args.kwargs["dry_run"])
+
+            client.registrar_anulacion.reset_mock()
+            with patch("src.business.processor.extract_tickets_batch", return_value=good_batch):
+                real_res = handle_command(
+                    {
+                        "id": 402,
+                        "cmd": "process_photo",
+                        "zona": "39628",
+                        "grupo": "PANEL WEB",
+                        "remitente": "Panel Web",
+                        "texto_mensaje": "$5000",
+                        "foto_path": str(foto),
+                        "wa_message_id": "web:test1",
+                        "persist": True,
+                        "dry_run_override": None,
+                    },
+                    processor,
+                )
+
+            self.assertEqual(real_res["type"], "result")
+            self.assertEqual(real_res["outcomes"][0]["estado"], "ANULADO")
+            self.assertEqual(real_res["outcomes"][0]["codigo_generado"], "29001")
+            self.assertEqual(storage.get_stats()["total"], 1)
+            self.assertFalse(client.registrar_anulacion.call_args.kwargs["dry_run"])
 
     def test_handle_command_unknown_returns_error(self) -> None:
         from src.transport.bridge_worker import handle_command
@@ -2117,6 +2225,8 @@ class QuincenazoDomingueroAndSerie100200Tests(unittest.TestCase):
         self.assertFalse(has_anulado_mark_text(""))
         self.assertIn("ANULAR", _GEMINI_PROMPT)
         self.assertIn("vertical", _GEMINI_PROMPT)
+        self.assertIn("Sub$", _GEMINI_PROMPT)
+        self.assertIn("Total$", _GEMINI_PROMPT)
 
     def test_normalize_batch_merges_torn_ticket_halves_and_preserves_anulado_mark(self) -> None:
         from src.extraction.vision import _normalize_batch
