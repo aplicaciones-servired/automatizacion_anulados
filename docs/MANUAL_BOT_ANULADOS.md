@@ -174,7 +174,7 @@ Usa [.env.example](file:///d:/proyectos_new/automatizacion_anulados/.env.example
 | `MIN_CONFIDENCE` | `0.75` | Confianza mínima (0.0 a 1.0) exigida a Gemini para anular automáticamente. |
 | `REQUIRE_PRICE_MATCH` | `true` | Exige que el precio leído en la foto/texto coincida con Oracle. |
 | `PRICE_TOLERANCE_COP` | `0` | Tolerancia en pesos para la comparación de precio (`0` = coincidencia exacta). |
-| `REQUIRE_ANULADO_MARK` | `true` | Exige que en la foto aparezca escrita o marcada la palabra `ANULADO` sobre el formulario; si falta, rechaza y solicita escribirla. |
+| `REQUIRE_ANULADO_MARK` | `true` | Exige que en la foto aparezca escrita o marcada la palabra `ANULADO` / `ANULAR` sobre el formulario; si falta, rechaza y solicita escribirla. |
 | `DASHBOARD_HOST` | `0.0.0.0` | Interfaz de red donde escucha el panel web (`0.0.0.0` permite acceso desde la red/Docker). |
 | `DASHBOARD_PORT` | `8080` | Puerto HTTP del panel web (QR, métricas, registros y logs). |
 | `DASHBOARD_PASSWORD` | `(vacío)` | Si defines una clave, protege el acceso al panel web con pantalla de inicio de sesión. |

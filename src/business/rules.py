@@ -150,7 +150,7 @@ def validate_ticket_for_annulment(
             ok=False,
             status_on_fail="RECHAZADO",
             reason=(
-                'El formulario no tiene escrita la palabra "ANULADO" en la foto. '
+                'El formulario no tiene escrita la palabra "ANULADO" o "ANULAR" en la foto. '
                 'Por favor escriba "ANULADO" sobre el formulario y envíe nuevamente la foto.'
             ),
         )

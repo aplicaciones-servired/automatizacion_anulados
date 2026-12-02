@@ -1773,7 +1773,7 @@ class QuincenazoDomingueroAndSerie100200Tests(unittest.TestCase):
         self.assertTrue(all(item.serie == "100" and item.valor_foto == 2000 for item in batch_6.formularios))
 
     def test_vision_normalizes_tiene_marca_anulado(self) -> None:
-        from src.extraction.vision import _normalize_batch
+        from src.extraction.vision import _GEMINI_PROMPT, _normalize_batch, has_anulado_mark_text
 
         batch = _normalize_batch(
             {
@@ -1790,6 +1790,13 @@ class QuincenazoDomingueroAndSerie100200Tests(unittest.TestCase):
         self.assertFalse(batch.formularios[0].tiene_marca_anulado)
         self.assertFalse(batch.formularios[1].tiene_marca_anulado)
         self.assertTrue(batch.formularios[2].tiene_marca_anulado)
+
+        for valid_word in ("Anular", "ANULADO", "Anulada", "ANULADOS", "Anulación"):
+            self.assertTrue(has_anulado_mark_text(f"texto {valid_word} 200"))
+        self.assertFalse(has_anulado_mark_text("Mal impreso"))
+        self.assertFalse(has_anulado_mark_text(""))
+        self.assertIn("ANULAR", _GEMINI_PROMPT)
+        self.assertIn("vertical", _GEMINI_PROMPT)
 
     def test_infer_motivo_and_non_annulment_guards_for_promo(self) -> None:
         from src.business.processor import _is_non_annulment_text

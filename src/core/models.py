@@ -63,7 +63,7 @@ class ExtractedTicket(BaseModel):
     )
     tiene_marca_anulado: bool = Field(
         default=False,
-        description="True si en la foto aparece escrita o sellada la palabra ANULADO/ANULADA/ANULADOS sobre el formulario.",
+        description="True si en la foto aparece escrita o sellada la palabra ANULADO/ANULADA/ANULADOS/ANULAR sobre el formulario.",
     )
     serie: Optional[str] = Field(default=None, description="Prefijo de serie: G1S, G1M, 100 o 200.")
     numero: Optional[str] = Field(default=None, description="Número de 10 dígitos del formulario (sin prefijo de serie).")

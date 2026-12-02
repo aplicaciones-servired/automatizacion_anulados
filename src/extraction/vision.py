@@ -29,6 +29,12 @@ _TRANSIENT_STATUS_CODES = {429, 500, 502, 503, 504}
 _DAILY_QUOTA_COOLDOWN_SECONDS = 600.0
 _RPM_QUOTA_COOLDOWN_SECONDS = 45.0
 _MODEL_COOLDOWN_UNTIL: dict[str, float] = {}
+_ANULADO_MARK_RE = re.compile(r"ANUL(?:AD[OA]S?|AR|ACI[OÓ]N)", re.IGNORECASE)
+
+
+def has_anulado_mark_text(text: str) -> bool:
+    """Retorna True si el texto contiene ANULADO/ANULADA/ANULADOS/ANULAR/ANULACIÓN."""
+    return bool(_ANULADO_MARK_RE.search(text or ""))
 
 _ITEM_SCHEMA = {
     "type": "object",
@@ -91,7 +97,9 @@ _ITEM_SCHEMA = {
             "type": "boolean",
             "description": (
                 "true UNICAMENTE si en la FOTO aparece escrita a mano, rayada o sellada sobre este formulario/papel "
-                "la palabra ANULADO, ANULADA o ANULADOS. false si no aparece escrita en la foto (aunque el mensaje de WhatsApp diga anular o anulado)."
+                "(en cualquier orientacion: horizontal, vertical o diagonal, incluso encima de los numeros impresos) "
+                "la palabra ANULADO, ANULADA, ANULADOS, ANULAR o ANULACION. "
+                "false si no aparece escrita en la foto (aunque el mensaje de WhatsApp diga anular o anulado)."
             ),
         },
     },
@@ -165,7 +173,7 @@ Reglas de lectura de la foto:
      motivo = `BIEN IMPRESO`, y nota = `Error en la loteria` o `Error en el valor del formulario` o `Error en el numero de serie` segun corresponda.
 4. Si un dato es dudoso o ilegible, o si el texto de WhatsApp indica una serie o un precio distinto al visible en la foto, NO lo inventes: pon `confianza` menor a 0.50 y explicalo en `explicacion`.
 5. Si en la foto (manuscrito) o en el texto de WhatsApp aparece el nombre o numero del punto de venta (ej. 'Portal Jamundi 2', 'Carbonero', 'Punto 88', 'Pto 27', 'Terranova 3'), escribelo tal cual en `punto_venta_foto` (sin incluir el nombre del vendedor ni la cedula). Si no aparece, deja cadena vacia.
-6. **MARCA OBLIGATORIA "ANULADO" EN LA FOTO (`tiene_marca_anulado`)**: Verifica en la **imagen** si sobre cada formulario o nota manuscrita aparece escrita, marcada con lapicero/marcador/lapiz o sellada la palabra `ANULADO` (o `ANULADA` / `ANULADOS`). Si hay varios formularios en la misma foto, evalua cada uno (o si la palabra `ANULADO` cruza claramente el grupo de tiquetes). Pon `tiene_marca_anulado = true` SOLO si la palabra es visible fisicamente dentro de la foto; si no esta escrita sobre el formulario en la foto, pon `tiene_marca_anulado = false` aunque el texto del mensaje de WhatsApp diga "anular" o "anulado".
+6. **MARCA OBLIGATORIA "ANULADO" / "ANULAR" EN LA FOTO (`tiene_marca_anulado`)**: Revisa con mucho cuidado toda la **imagen** (incluyendo texto escrito a mano en sentido **vertical, girado de abajo hacia arriba / arriba hacia abajo, o diagonal, incluso superpuesto encima de los numeros o columnas impresas**) buscando si sobre cada formulario o nota manuscrita aparece escrita, marcada con lapicero/marcador/lapiz o sellada la palabra `ANULADO`, `ANULADA`, `ANULADOS`, `ANULAR` o `ANULACIÓN`. Si hay varios formularios en la misma foto, evalua cada uno (o si la palabra cruza claramente el grupo de tiquetes). Pon `tiene_marca_anulado = true` SOLO si alguna de esas palabras es visible fisicamente dentro de la foto; si no esta escrita sobre el formulario en la foto, pon `tiene_marca_anulado = false` aunque el texto del mensaje de WhatsApp diga "anular" o "anulado".
 
 Responde unicamente con el JSON solicitado."""
 
@@ -540,7 +548,7 @@ def extract_with_local_ocr(image_path: Path, message_text: str) -> ExtractedTick
     valor_foto = int(valor_digits) if valor_digits else None
     pv_match = re.search(r"\b(?:PUNTO|PTO|PDV)\s*#?\s*\d{1,3}\b", combined.upper())
     punto_venta_foto = pv_match.group(0) if pv_match else None
-    tiene_marca_anulado = bool(re.search(r"ANULAD[OA]S?", ocr_text.upper()))
+    tiene_marca_anulado = has_anulado_mark_text(ocr_text)
     conf = 0.8 if (serie and numero and motivo and nota) else 0.4
 
     return ExtractedTicket(
