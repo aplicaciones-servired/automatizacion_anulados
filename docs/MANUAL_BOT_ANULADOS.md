@@ -331,7 +331,7 @@ automatizacion_anulados/
 
 2. **Extracción visual multi-formulario ([src/extraction/vision.py](file:///d:/proyectos_new/automatizacion_anulados/src/extraction/vision.py))**
    - Envía la imagen y el texto de WhatsApp a la API de Gemini usando `responseSchema` (`_EXTRACTION_SCHEMA`), clasificando primero si el trámite realmente corresponde a una anulación (`es_anulacion`) y extrayendo un arreglo `formularios` (permite 1 o más colillas en la misma foto).
-   - Ante códigos `429`, `500`, `502`, `503` o `504`, reintenta con pausa exponencial y cambia al siguiente modelo de `FALLBACK_GEMINI_MODELS`: `gemini-4-hydrogen` → `gemini-3.5-flash-lite` → `gemini-3.1-flash-lite` → `gemini-4-argon`.
+   - Ante códigos `429`, `500`, `502`, `503` o `504`, reintenta errores transitorios y cambia al siguiente modelo gratuito de `FALLBACK_GEMINI_MODELS`: `gemini-4-hydrogen` → `gemini-3.5-flash-lite` → `gemini-3.8-flash` → `gemini-3.6-flash` → `gemini-3.1-flash-lite`; si el error `429` es por cuota diaria o límite `0`, salta de inmediato al siguiente modelo con enfriamiento temporal.
 
 3. **Consulta oficial en Oracle `BDMM028` ([src/infrastructure/db_backend.py](file:///d:/proyectos_new/automatizacion_anulados/src/infrastructure/db_backend.py))**
    - Activa `oracledb` en modo *thick* usando `ORACLE_CLIENT_DIR` (necesario para Oracle 11g).

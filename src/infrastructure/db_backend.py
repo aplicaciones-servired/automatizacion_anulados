@@ -276,7 +276,7 @@ class DirectAnuladosDBClient:
                 zona=zona_norm,
                 serie=serie_norm,
                 numero=num_norm,
-                alert_message="El formulario no existe, su sorteo ya venció o no pertenece a la zona seleccionada.",
+                alert_message="El formulario no existe, Por favor enviar una fotomo mas clara donde se vea el motivo y la serie bien.",
             )
 
         fecha = _as_str(row[0])

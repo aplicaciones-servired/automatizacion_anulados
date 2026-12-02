@@ -19,7 +19,12 @@ from src.business.processor import AnnulmentProcessor, format_alert_message, for
 from src.business.puntos_venta import PuntosVentaCatalog, format_observacion
 from src.business.rules import validate_ticket_for_annulment
 from src.infrastructure.storage import AuditStorage
-from src.extraction.vision import extract_with_gemini, infer_motivo_nota_from_text
+from src.extraction.vision import (
+    FALLBACK_GEMINI_MODELS,
+    extract_with_gemini,
+    infer_motivo_nota_from_text,
+    reset_gemini_model_cooldowns,
+)
 from src.transport.whatsapp_bot import QueuedPhoto
 
 SAMPLE_OPEN_SEARCH_HTML = """
@@ -428,34 +433,50 @@ class StorageAndHeuristicsTests(unittest.TestCase):
 
 
 class VisionFailoverTests(unittest.TestCase):
+    def setUp(self) -> None:
+        reset_gemini_model_cooldowns()
+
+    def tearDown(self) -> None:
+        reset_gemini_model_cooldowns()
+
+    @staticmethod
+    def _valid_gemini_response() -> MagicMock:
+        resp_200 = MagicMock(status_code=200)
+        resp_200.json.return_value = {
+            "output_text": json.dumps(
+                {
+                    "es_anulacion": True,
+                    "explicacion": "Leido correctamente",
+                    "formularios": [
+                        {
+                            "serie": "G1M",
+                            "numero": "0005454690",
+                            "motivo": "MAL IMPRESO",
+                            "nota": "Impresion incompleta (termino de rollo)",
+                            "observaciones": "SE ACABO EL ROLLO",
+                            "valor_foto": 2400,
+                            "cedula_foto": "1243138673",
+                            "loteria_foto": "DORMA",
+                            "confianza": 0.96,
+                        }
+                    ],
+                }
+            )
+        }
+        return resp_200
+
+    def test_fallback_models_only_include_free_tier_models(self) -> None:
+        self.assertNotIn("gemini-4-argon", FALLBACK_GEMINI_MODELS)
+        self.assertIn("gemini-3.8-flash", FALLBACK_GEMINI_MODELS)
+        self.assertIn("gemini-3.6-flash", FALLBACK_GEMINI_MODELS)
+
     def test_gemini_503_fails_over_to_backup_model(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             img_path = Path(tmp) / "sample.jpg"
             Image.new("RGB", (64, 64), color=(255, 255, 255)).save(img_path)
 
             resp_503 = MagicMock(status_code=503, text='{"error":{"code":"service_unavailable"}}')
-            resp_200 = MagicMock(status_code=200)
-            resp_200.json.return_value = {
-                "output_text": json.dumps(
-                    {
-                        "es_anulacion": True,
-                        "explicacion": "Leido correctamente",
-                        "formularios": [
-                            {
-                                "serie": "G1M",
-                                "numero": "0005454690",
-                                "motivo": "MAL IMPRESO",
-                                "nota": "Impresion incompleta (termino de rollo)",
-                                "observaciones": "SE ACABO EL ROLLO",
-                                "valor_foto": 2400,
-                                "cedula_foto": "1243138673",
-                                "loteria_foto": "DORMA",
-                                "confianza": 0.96,
-                            }
-                        ],
-                    }
-                )
-            }
+            resp_200 = self._valid_gemini_response()
 
             with patch("src.extraction.vision.time.sleep") as mock_sleep, patch(
                 "src.extraction.vision.requests.post", side_effect=[resp_503, resp_503, resp_200]
@@ -467,6 +488,67 @@ class VisionFailoverTests(unittest.TestCase):
             self.assertEqual(extracted.numero, "0005454690")
             self.assertEqual(mock_post.call_count, 3)
             self.assertEqual(mock_sleep.call_count, 1)
+
+    def test_gemini_429_daily_quota_skips_retry_sets_cooldown_and_fails_over(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            img_path = Path(tmp) / "sample.jpg"
+            Image.new("RGB", (64, 64), color=(255, 255, 255)).save(img_path)
+
+            resp_429 = MagicMock(
+                status_code=429,
+                text='{"error":{"message":"Rate limit exceeded for model gemini-3.5-flash-lite (limit: 0 requests per day on Free Tier)"}}',
+            )
+            resp_200 = self._valid_gemini_response()
+
+            with patch("src.extraction.vision.time.sleep") as mock_sleep, patch(
+                "src.extraction.vision.requests.post", side_effect=[resp_429, resp_200]
+            ) as mock_post:
+                extracted = extract_with_gemini(img_path, "se acabo el rollo", api_key="test-key", model="gemini-3.5-flash-lite")
+
+            self.assertEqual(mock_sleep.call_count, 0)
+            self.assertEqual(mock_post.call_count, 2)
+            self.assertEqual(extracted.motor, "gemini:gemini-4-hydrogen")
+
+            # En una llamada inmediata posterior, gemini-3.5-flash-lite debe omitirse por cooldown
+            with patch("src.extraction.vision.requests.post", return_value=self._valid_gemini_response()) as mock_post_2:
+                extracted_2 = extract_with_gemini(img_path, "se acabo el rollo", api_key="test-key", model="gemini-3.5-flash-lite")
+
+            self.assertEqual(mock_post_2.call_count, 1)
+            sent_payload = mock_post_2.call_args.kwargs["json"]
+            self.assertEqual(sent_payload["model"], "gemini-4-hydrogen")
+            self.assertEqual(extracted_2.motor, "gemini:gemini-4-hydrogen")
+
+    def test_gemini_all_models_fail_reports_every_model_error(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            img_path = Path(tmp) / "sample.jpg"
+            Image.new("RGB", (64, 64), color=(255, 255, 255)).save(img_path)
+
+            models_order = (
+                "gemini-3.5-flash-lite",
+                "gemini-4-hydrogen",
+                "gemini-3.8-flash",
+                "gemini-3.6-flash",
+                "gemini-3.1-flash-lite",
+            )
+            responses = [
+                MagicMock(
+                    status_code=429,
+                    text=json.dumps({"error": {"message": f"Quota exhausted per day for {m}"}}),
+                )
+                for m in models_order
+            ]
+
+            with patch("src.extraction.vision.time.sleep") as mock_sleep, patch(
+                "src.extraction.vision.requests.post", side_effect=responses
+            ) as mock_post:
+                with self.assertRaises(RuntimeError) as ctx:
+                    extract_with_gemini(img_path, "se acabo el rollo", api_key="test-key", model="gemini-3.5-flash-lite")
+
+            self.assertEqual(mock_sleep.call_count, 0)
+            self.assertEqual(mock_post.call_count, len(models_order))
+            err_msg = str(ctx.exception)
+            for m in models_order:
+                self.assertIn(m, err_msg)
 
 
 class NonAnnulmentIgnoreTests(unittest.TestCase):

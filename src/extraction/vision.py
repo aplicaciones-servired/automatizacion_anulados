@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+from collections.abc import Mapping
 import io
 import json
 import logging
@@ -20,10 +21,14 @@ logger = logging.getLogger(__name__)
 FALLBACK_GEMINI_MODELS: tuple[str, ...] = (
     "gemini-4-hydrogen",
     "gemini-3.5-flash-lite",
+    "gemini-3.8-flash",
+    "gemini-3.6-flash",
     "gemini-3.1-flash-lite",
-    "gemini-4-argon",
 )
 _TRANSIENT_STATUS_CODES = {429, 500, 502, 503, 504}
+_DAILY_QUOTA_COOLDOWN_SECONDS = 600.0
+_RPM_QUOTA_COOLDOWN_SECONDS = 45.0
+_MODEL_COOLDOWN_UNTIL: dict[str, float] = {}
 
 _ITEM_SCHEMA = {
     "type": "object",
@@ -270,6 +275,59 @@ def _normalize_batch(raw: dict, motor: str) -> ExtractedBatch:
     )
 
 
+def reset_gemini_model_cooldowns() -> None:
+    """Limpia el enfriamiento temporal de modelos Gemini (útil en pruebas o al reiniciar)."""
+    _MODEL_COOLDOWN_UNTIL.clear()
+
+
+def _is_hard_quota_error(status_code: int, body_text: str) -> bool:
+    """Detecta errores 429 de cuota diaria o sin acceso en Free Tier donde reintentar es inútil."""
+    if status_code != 429:
+        return False
+    low = (body_text or "").lower()
+    return any(
+        marker in low
+        for marker in (
+            "limit: 0",
+            "per day",
+            "requests per day",
+            "daily limit",
+            "free_tier_requests",
+        )
+    )
+
+
+def _extract_error_brief(resp_text: str, max_len: int = 140) -> str:
+    """Extrae un resumen legible del error devuelto por Gemini API."""
+    text = (resp_text or "").strip()
+    if text:
+        try:
+            payload = json.loads(text)
+            if isinstance(payload, dict):
+                err = payload.get("error")
+                if isinstance(err, dict) and isinstance(err.get("message"), str):
+                    text = err["message"]
+        except ValueError:
+            pass
+    collapsed = " ".join(text.split())
+    return collapsed[:max_len]
+
+
+def _retry_delay_seconds(resp: requests.Response, default: float = 1.5, cap: float = 5.0) -> float:
+    """Calcula la pausa antes de reintentar respetando `Retry-After` cuando es válido."""
+    headers = getattr(resp, "headers", None)
+    if isinstance(headers, Mapping):
+        raw = headers.get("Retry-After") or headers.get("retry-after")
+        if isinstance(raw, (int, float, str)):
+            try:
+                seconds = float(raw)
+                if seconds > 0:
+                    return min(seconds, cap)
+            except (TypeError, ValueError):
+                pass
+    return default
+
+
 def _candidate_models(primary: str) -> list[str]:
     ordered: list[str] = []
     for m in (primary, *FALLBACK_GEMINI_MODELS):
@@ -277,6 +335,14 @@ def _candidate_models(primary: str) -> list[str]:
         if cleaned and cleaned not in ordered:
             ordered.append(cleaned)
     return ordered
+
+
+def _ordered_models_with_cooldown(primary: str) -> list[str]:
+    """Retorna modelos candidatos omitiendo los que están en cooldown (si quedan disponibles)."""
+    candidates = _candidate_models(primary)
+    now = time.monotonic()
+    available = [m for m in candidates if _MODEL_COOLDOWN_UNTIL.get(m, 0.0) <= now]
+    return available if available else candidates
 
 
 def extract_batch_with_gemini(
@@ -299,8 +365,8 @@ def extract_batch_with_gemini(
         "Api-Revision": "2026-05-20",
     }
 
-    last_error = "No se pudo contactar Gemini API."
-    for candidate_model in _candidate_models(model):
+    errors: list[str] = []
+    for candidate_model in _ordered_models_with_cooldown(model):
         payload = {
             "model": candidate_model,
             "store": False,
@@ -315,13 +381,24 @@ def extract_batch_with_gemini(
             },
         }
         for attempt in range(2):
-            resp = requests.post(
-                "https://generativelanguage.googleapis.com/v1beta/interactions",
-                headers=headers,
-                json=payload,
-                timeout=45,
-            )
+            try:
+                resp = requests.post(
+                    "https://generativelanguage.googleapis.com/v1beta/interactions",
+                    headers=headers,
+                    json=payload,
+                    timeout=45,
+                )
+            except requests.RequestException as exc:
+                if attempt == 0:
+                    logger.warning("Error de red en %s (%s); reintentando...", candidate_model, exc)
+                    time.sleep(1.5)
+                    continue
+                errors.append(f"{candidate_model} (red): {str(exc)[:140]}")
+                logger.warning("Fallo de red en modelo %s (%s); probando siguiente modelo de respaldo.", candidate_model, exc)
+                break
+
             if resp.status_code == 200:
+                _MODEL_COOLDOWN_UNTIL.pop(candidate_model, None)
                 raw_text = _extract_interaction_text(resp.json())
                 parsed = json.loads(raw_text)
                 return _normalize_batch(parsed, motor=f"gemini:{candidate_model}")
@@ -329,15 +406,37 @@ def extract_batch_with_gemini(
             if resp.status_code in (401, 403):
                 raise RuntimeError(f"API key de Gemini inválida o sin permiso ({resp.status_code}): {resp.text[:300]}")
 
-            last_error = f"Error Gemini API ({resp.status_code}) en {candidate_model}: {resp.text[:300]}"
+            brief = _extract_error_brief(resp.text)
+            if _is_hard_quota_error(resp.status_code, resp.text):
+                _MODEL_COOLDOWN_UNTIL[candidate_model] = time.monotonic() + _DAILY_QUOTA_COOLDOWN_SECONDS
+                errors.append(f"{candidate_model} ({resp.status_code}): {brief}")
+                logger.warning(
+                    "Cuota agotada/no disponible en %s (%s): %s; probando siguiente modelo de respaldo.",
+                    candidate_model,
+                    resp.status_code,
+                    brief,
+                )
+                break
+
             if resp.status_code in _TRANSIENT_STATUS_CODES and attempt == 0:
-                logger.warning("Respuesta transitoria %s en %s; reintentando...", resp.status_code, candidate_model)
-                time.sleep(1.5)
+                logger.warning("Respuesta transitoria %s en %s (%s); reintentando...", resp.status_code, candidate_model, brief)
+                time.sleep(_retry_delay_seconds(resp))
                 continue
-            logger.warning("Fallo en modelo %s (%s); probando siguiente modelo de respaldo.", candidate_model, resp.status_code)
+
+            if resp.status_code == 429:
+                _MODEL_COOLDOWN_UNTIL[candidate_model] = time.monotonic() + _RPM_QUOTA_COOLDOWN_SECONDS
+            errors.append(f"{candidate_model} ({resp.status_code}): {brief}")
+            logger.warning(
+                "Fallo en modelo %s (%s): %s; probando siguiente modelo de respaldo.",
+                candidate_model,
+                resp.status_code,
+                brief,
+            )
             break
 
-    raise RuntimeError(last_error)
+    if errors:
+        raise RuntimeError(f"Error Gemini API en todos los modelos ({len(errors)}): {' | '.join(errors)}")
+    raise RuntimeError("No se pudo contactar Gemini API.")
 
 
 def extract_with_gemini(
