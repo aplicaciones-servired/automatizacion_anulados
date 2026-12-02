@@ -61,6 +61,10 @@ class ExtractedTicket(BaseModel):
         default=True,
         description="True si corresponde a una anulación de colilla/formulario; False si es otro trámite.",
     )
+    tiene_marca_anulado: bool = Field(
+        default=False,
+        description="True si en la foto aparece escrita o sellada la palabra ANULADO/ANULADA/ANULADOS sobre el formulario.",
+    )
     serie: Optional[str] = Field(default=None, description="Prefijo de serie: G1S, G1M, 100 o 200.")
     numero: Optional[str] = Field(default=None, description="Número de 10 dígitos del formulario (sin prefijo de serie).")
     motivo: Optional[str] = Field(default=None, description="Uno de: EN BLANCO, BIEN IMPRESO, MAL IMPRESO, NO IMPRESO.")
@@ -127,6 +131,7 @@ class ValidationResult(BaseModel):
 class ProcessOutcome(BaseModel):
     """Resultado final del procesamiento de una solicitud."""
 
+    record_id: Optional[int] = None
     estado: Literal["ANULADO", "RECHAZADO", "REVISION_MANUAL", "DUPLICADO", "DRY_RUN", "IGNORADO", "ERROR"]
     zona: str
     empresa: str

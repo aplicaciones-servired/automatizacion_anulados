@@ -8,8 +8,12 @@ import type {
   LearningResponse,
   LearningRule,
   LogsResponse,
+  ManualAnnulPayload,
+  RecordActionResponse,
   RecordItem,
   RecordsResponse,
+  ReprocessRecordPayload,
+  ResolveRecordPayload,
   SaveAlertSettingsPayload,
   StatsResponse,
 } from "../types/api.js";
@@ -96,6 +100,27 @@ export class ApiClient {
 
   getRecord(id: number | string): Promise<RecordItem> {
     return this.request(`/api/records/${encodeURIComponent(String(id))}`);
+  }
+
+  reprocessRecord(id: number | string, payload: ReprocessRecordPayload): Promise<RecordActionResponse> {
+    return this.request(`/api/records/${encodeURIComponent(String(id))}/reprocess`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  manualAnnulRecord(id: number | string, payload: ManualAnnulPayload): Promise<RecordActionResponse> {
+    return this.request(`/api/records/${encodeURIComponent(String(id))}/manual-annul`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  resolveRecord(id: number | string, payload: ResolveRecordPayload): Promise<{ ok: boolean; record?: RecordItem | null }> {
+    return this.request(`/api/records/${encodeURIComponent(String(id))}/resolve`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
   }
 
   getCatalog(params: { zona?: string; search?: string; limit?: number }): Promise<CatalogResponse> {

@@ -85,8 +85,10 @@ export class ConfigView extends BaseView {
       ["Alerta fuera horario Jamundí", cfg.wa_alert_phone_offhours_39628 || "Deshabilitado"],
       ["Alerta fuera horario Yumbo", cfg.wa_alert_phone_offhours_39627 || "Deshabilitado"],
       ["Barrido al iniciar", cfg.wa_process_last_on_start ? "Sí" : "No"],
+      ["Espera texto aclaratorio WA", `${cfg.wa_followup_text_seconds ?? 6} s`],
       ["Confianza mínima Gemini", cfg.min_confidence],
       ["Validar precio BD", cfg.require_price_match ? `Sí (±${cfg.price_tolerance_cop} COP)` : "No"],
+      ["Exigir palabra ANULADO en foto", cfg.require_anulado_mark !== false ? "Sí" : "No"],
       ["Dashboard", `${cfg.dashboard_host || "0.0.0.0"}:${cfg.dashboard_port || 8080} (Auth: ${cfg.auth_enabled ? "Sí" : "No"})`],
     ];
     Formatters.byId<HTMLElement>("config-dl").innerHTML = entries

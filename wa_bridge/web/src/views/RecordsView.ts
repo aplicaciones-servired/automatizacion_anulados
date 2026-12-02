@@ -75,6 +75,14 @@ export class RecordsView extends BaseView {
     return this.load();
   }
 
+  selectEstado(estado: string): void {
+    this.estado = estado || "";
+    this.offset = 0;
+    document.querySelectorAll<HTMLElement>("#status-chips .chip").forEach((c) => {
+      c.classList.toggle("active", (c.dataset.estado || "") === this.estado);
+    });
+  }
+
   async load(): Promise<void> {
     const search = Formatters.byId<HTMLInputElement>("rec-search").value.trim();
     const zona = Formatters.byId<HTMLSelectElement>("rec-zona").value;
@@ -109,7 +117,11 @@ export class RecordsView extends BaseView {
             <td class="mono">${Formatters.escapeHtml(r.serie || "—")} · ${Formatters.escapeHtml(r.numero || "—")}</td>
             <td>${Formatters.escapeHtml(r.motivo || "—")}</td>
             <td style="white-space: nowrap;">${Formatters.money(r.valor)}</td>
-            <td>${Formatters.estadoPillHtml(r.estado)}</td>
+            <td>${Formatters.estadoPillHtml(r.estado)}${
+              r.resuelto_at
+                ? `<div class="muted" style="font-size: 11px; margin-top: 3px; color: var(--ok);">✓ Resuelto</div>`
+                : ""
+            }</td>
             <td>${
               r.codigo_generado
                 ? `<button class="btn btn-xs mono copy-code-btn" data-code="${Formatters.escapeHtml(r.codigo_generado)}" title="Copiar código">${Formatters.escapeHtml(r.codigo_generado)} ⧉</button>`

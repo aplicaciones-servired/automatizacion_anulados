@@ -7,15 +7,20 @@ export class PanelView extends BaseView {
   readonly title = "Panel y Conexión WhatsApp";
 
   private readonly onNavigateRecords: () => void;
+  private readonly onNavigatePending: () => void;
 
-  constructor(onNavigateRecords: () => void) {
+  constructor(onNavigateRecords: () => void, onNavigatePending: () => void) {
     super();
     this.onNavigateRecords = onNavigateRecords;
+    this.onNavigatePending = onNavigatePending;
   }
 
   mount(): void {
     Formatters.byId<HTMLButtonElement>("btn-go-records").addEventListener("click", () => {
       this.onNavigateRecords();
+    });
+    Formatters.byId<HTMLButtonElement>("btn-go-pending").addEventListener("click", () => {
+      this.onNavigatePending();
     });
   }
 
@@ -100,6 +105,11 @@ export class PanelView extends BaseView {
     const totalAnulados = Number((stats.by_estado || {}).ANULADO || 0);
     Formatters.byId<HTMLElement>("kpi-total-anulados").textContent = `${totalAnulados.toLocaleString("es-CO")} anulados acumulados`;
     Formatters.byId<HTMLElement>("kpi-valor-total").textContent = Formatters.money(stats.valor_anulado_total);
+
+    const pendingCount = Number(stats.pending_count || 0);
+    const pendingBtn = Formatters.byId<HTMLButtonElement>("btn-go-pending");
+    pendingBtn.textContent = `Pendientes (${pendingCount})`;
+    pendingBtn.classList.toggle("hidden", pendingCount <= 0);
   }
 
   renderRecent(items: RecordItem[]): void {

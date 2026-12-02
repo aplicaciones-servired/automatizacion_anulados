@@ -45,6 +45,7 @@ def main() -> int:
     override = None
     if args.serie and args.numero and args.motivo and args.nota:
         override = ExtractedTicket(
+            tiene_marca_anulado=True,
             serie=args.serie.strip().upper(),
             numero=normalize_numero(args.numero),
             motivo=args.motivo.strip().upper(),

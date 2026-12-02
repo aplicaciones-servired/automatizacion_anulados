@@ -171,6 +171,7 @@ def handle_command(
                 estado=str(cmd.get("estado") or ""),
                 zona=str(cmd.get("zona") or ""),
                 search=str(cmd.get("search") or ""),
+                pending_only=bool(cmd.get("pending_only", False)),
                 limit=int(cmd.get("limit") or 50),
                 offset=int(cmd.get("offset") or 0),
             )
@@ -189,6 +190,106 @@ def handle_command(
                 "type": "record",
                 "id": req_id,
                 "record": record,
+            }
+
+        if action == "reprocess_record":
+            raw_id = cmd.get("record_id")
+            if raw_id is None or str(raw_id).strip() == "":
+                raise ValueError("El comando 'reprocess_record' requiere 'record_id'.")
+            rec_id = int(raw_id)
+            texto_override = str(cmd["texto_mensaje"]) if "texto_mensaje" in cmd and cmd["texto_mensaje"] is not None else None
+            outcomes, reply_text, updated_rec = processor.reprocess_record(
+                rec_id,
+                texto_mensaje=texto_override,
+            )
+            for outcome in outcomes:
+                log.info(
+                    "Reproceso #%s -> [%s] serie=%s numero=%s codigo=%s detalle=%s",
+                    rec_id,
+                    outcome.estado,
+                    outcome.serie,
+                    outcome.numero,
+                    outcome.codigo_generado,
+                    outcome.detalle,
+                )
+            return {
+                "type": "reprocess_result",
+                "id": req_id,
+                "record_id": rec_id,
+                "record": updated_rec,
+                "reply_text": reply_text,
+                "grupo": str(updated_rec.get("grupo") or ""),
+                "zona": str(updated_rec.get("zona") or ""),
+                "original_wa_message_id": str(updated_rec.get("wa_message_id") or ""),
+                "outcomes": [outcome.model_dump() for outcome in outcomes],
+            }
+
+        if action == "manual_annul_record":
+            raw_id = cmd.get("record_id")
+            if raw_id is None or str(raw_id).strip() == "":
+                raise ValueError("El comando 'manual_annul_record' requiere 'record_id'.")
+            rec_id = int(raw_id)
+            serie = str(cmd.get("serie") or "").strip()
+            numero = str(cmd.get("numero") or "").strip()
+            motivo = str(cmd.get("motivo") or "").strip()
+            nota = str(cmd.get("nota") or "").strip()
+            if not serie or not numero or not motivo or not nota:
+                raise ValueError("Se requieren 'serie', 'numero', 'motivo' y 'nota' para anular manualmente.")
+            raw_valor = cmd.get("valor_foto")
+            valor_foto: int | None = None
+            if raw_valor is not None and str(raw_valor).strip() != "":
+                parsed_val = int(float(str(raw_valor).strip()))
+                if parsed_val > 0:
+                    valor_foto = parsed_val
+
+            outcome, reply_text, updated_rec = processor.manual_annul_record(
+                rec_id,
+                serie=serie,
+                numero=numero,
+                motivo=motivo,
+                nota=nota,
+                observaciones=str(cmd.get("observaciones") or ""),
+                valor_foto=valor_foto,
+            )
+            log.info(
+                "Anulación manual #%s -> [%s] serie=%s numero=%s codigo=%s detalle=%s",
+                rec_id,
+                outcome.estado,
+                outcome.serie,
+                outcome.numero,
+                outcome.codigo_generado,
+                outcome.detalle,
+            )
+            return {
+                "type": "manual_annul_result",
+                "id": req_id,
+                "record_id": rec_id,
+                "record": updated_rec,
+                "reply_text": reply_text,
+                "grupo": str(updated_rec.get("grupo") or ""),
+                "zona": str(updated_rec.get("zona") or ""),
+                "original_wa_message_id": str(updated_rec.get("wa_message_id") or ""),
+                "outcome": outcome.model_dump(),
+            }
+
+        if action == "resolve_record":
+            raw_id = cmd.get("record_id")
+            if raw_id is None or str(raw_id).strip() == "":
+                raise ValueError("El comando 'resolve_record' requiere 'record_id'.")
+            rec_id = int(raw_id)
+            resolved = bool(cmd.get("resolved", True))
+            nota = str(cmd.get("nota") or "")
+            updated_rec = processor.storage.mark_solicitud_resolved(
+                rec_id,
+                nota=nota,
+                resolved=resolved,
+                include_attempts=resolved,
+            )
+            return {
+                "type": "record_resolved",
+                "id": req_id,
+                "ok": updated_rec is not None,
+                "record": updated_rec,
             }
 
         if action == "list_catalog":
@@ -332,9 +433,11 @@ def build_ready_config(settings: Settings) -> dict[str, Any]:
         "wa_alert_phone_offhours_39628": settings.wa_alert_phone_offhours_39628,
         "wa_alert_phone_offhours_39627": settings.wa_alert_phone_offhours_39627,
         "wa_process_last_on_start": settings.wa_process_last_on_start,
+        "wa_followup_text_seconds": settings.wa_followup_text_seconds,
         "min_confidence": settings.min_confidence,
         "require_price_match": settings.require_price_match,
         "price_tolerance_cop": settings.price_tolerance_cop,
+        "require_anulado_mark": settings.require_anulado_mark,
         "dashboard_host": settings.dashboard_host,
         "dashboard_port": settings.dashboard_port,
         "dashboard_password": settings.dashboard_password,

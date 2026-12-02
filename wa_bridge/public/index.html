@@ -93,6 +93,7 @@
           <button class="nav-btn" data-tab="records">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/><rect x="9" y="3" width="6" height="4" rx="1"/><path d="M9 12h6M9 16h4"/></svg>
             <span class="nav-label">Registros</span>
+            <span id="nav-pending-count" class="nav-badge hidden" style="background: var(--warn-soft); color: var(--warn);" title="Pendientes por resolver">0</span>
             <span id="nav-records-count" class="nav-badge">0</span>
           </button>
           <button class="nav-btn" data-tab="logs">
@@ -182,7 +183,10 @@
             <div class="card">
               <div class="card-head">
                 <h3 class="card-title">Últimas solicitudes procesadas</h3>
-                <button id="btn-go-records" class="btn btn-sm">Ver todas →</button>
+                <div class="toolbar">
+                  <button id="btn-go-pending" class="btn btn-sm btn-warn hidden">Pendientes (0)</button>
+                  <button id="btn-go-records" class="btn btn-sm">Ver todas →</button>
+                </div>
               </div>
               <div class="table-wrap">
                 <table>
@@ -249,6 +253,7 @@
 
             <div id="status-chips" class="chip-row">
               <button class="chip active" data-estado="">Todos</button>
+              <button class="chip" data-estado="PENDIENTES">Pendientes <span id="chip-pending-count">(0)</span></button>
               <button class="chip" data-estado="ANULADO">ANULADO</button>
               <button class="chip" data-estado="REVISION_MANUAL">REVISION_MANUAL</button>
               <button class="chip" data-estado="RECHAZADO">RECHAZADO</button>

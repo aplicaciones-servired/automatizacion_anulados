@@ -1,3 +1,5 @@
+export const VALID_SERIES: readonly string[] = ["G1S", "G1M", "100", "200"];
+
 export const VALID_MOTIVOS: readonly string[] = [
   "NO IMPRESO",
   "MAL IMPRESO",
@@ -56,9 +58,11 @@ export interface BotConfig {
   wa_alert_phone_offhours_39628?: string;
   wa_alert_phone_offhours_39627?: string;
   wa_process_last_on_start?: boolean;
+  wa_followup_text_seconds?: number;
   min_confidence?: number;
   require_price_match?: boolean;
   price_tolerance_cop?: number;
+  require_anulado_mark?: boolean;
   dashboard_host?: string;
   dashboard_port?: number;
   auth_enabled?: boolean;
@@ -96,6 +100,8 @@ export interface StatsResponse {
   today_total: number;
   by_estado: Record<string, number>;
   today_by_estado: Record<string, number>;
+  pending_count?: number;
+  today_pending_count?: number;
   by_zona: Record<string, ZoneStat>;
   valor_anulado_total: number;
   valor_anulado_hoy: number;
@@ -121,6 +127,54 @@ export interface RecordItem {
   estado: string;
   codigo_generado?: string;
   detalle?: string;
+  resuelto_at?: string | null;
+  resuelto_nota?: string;
+  resuelto_por_id?: number | null;
+}
+
+export interface WaReplyResult {
+  sent: boolean;
+  mode?: string;
+  reason?: string;
+}
+
+export interface ProcessOutcomeItem {
+  record_id?: number | null;
+  estado: string;
+  serie?: string;
+  numero?: string;
+  codigo_generado?: string | null;
+  detalle?: string;
+}
+
+export interface ReprocessRecordPayload {
+  texto_mensaje?: string;
+  send_wa_reply?: boolean;
+}
+
+export interface ManualAnnulPayload {
+  serie: string;
+  numero: string;
+  motivo: string;
+  nota: string;
+  observaciones?: string;
+  valor_foto?: number | null;
+  send_wa_reply?: boolean;
+}
+
+export interface ResolveRecordPayload {
+  resolved: boolean;
+  nota?: string;
+}
+
+export interface RecordActionResponse {
+  ok: boolean;
+  record_id?: number;
+  record?: RecordItem;
+  reply_text?: string;
+  wa_reply?: WaReplyResult | null;
+  outcomes?: ProcessOutcomeItem[];
+  outcome?: ProcessOutcomeItem;
 }
 
 export interface RecordsResponse {

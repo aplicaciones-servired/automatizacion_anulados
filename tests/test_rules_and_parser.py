@@ -237,6 +237,7 @@ class RulesTests(unittest.TestCase):
 
     def test_bien_impreso_requires_6000_unless_exempt(self) -> None:
         extracted_low = ExtractedTicket(
+            tiene_marca_anulado=True,
             serie="G1M",
             numero="0005454999",
             motivo="BIEN IMPRESO",
@@ -258,6 +259,7 @@ class RulesTests(unittest.TestCase):
 
     def test_strict_price_validation_and_tolerance(self) -> None:
         extracted = ExtractedTicket(
+            tiene_marca_anulado=True,
             serie="G1M",
             numero="0005454999",
             motivo="MAL IMPRESO",
@@ -298,6 +300,7 @@ class RulesTests(unittest.TestCase):
 
     def test_series_must_match_zone_and_full_series(self) -> None:
         extracted_g1s = ExtractedTicket(
+            tiene_marca_anulado=True,
             serie="G1S",
             numero="0005454999",
             motivo="MAL IMPRESO",
@@ -328,6 +331,7 @@ class RulesTests(unittest.TestCase):
 
     def test_promocional_only_for_exempt(self) -> None:
         extracted = ExtractedTicket(
+            tiene_marca_anulado=True,
             serie="G1M",
             numero="0005454999",
             motivo="PROMOCIONAL",
@@ -344,6 +348,7 @@ class RulesTests(unittest.TestCase):
 
     def test_cedula_mismatch_does_not_block_annulment(self) -> None:
         extracted = ExtractedTicket(
+            tiene_marca_anulado=True,
             serie="G1M",
             numero="0005454999",
             motivo="MAL IMPRESO",
@@ -357,6 +362,7 @@ class RulesTests(unittest.TestCase):
 
     def test_expired_cutoff_rejected(self) -> None:
         extracted = ExtractedTicket(
+            tiene_marca_anulado=True,
             serie="G1M",
             numero="0005454999",
             motivo="MAL IMPRESO",
@@ -368,6 +374,40 @@ class RulesTests(unittest.TestCase):
         res = validate_ticket_for_annulment(extracted, _open_lookup(valor=2380.0), now=after_close)
         self.assertFalse(res.ok)
         self.assertEqual(res.status_on_fail, "RECHAZADO")
+
+    def test_missing_anulado_mark_rejected_for_all_motivos_including_no_impreso(self) -> None:
+        for motivo, nota in (
+            ("MAL IMPRESO", "Impresion incompleta (termino de rollo)"),
+            ("NO IMPRESO", "No imprimio la serie"),
+            ("EN BLANCO", "Formulario impreso en papel blanco"),
+        ):
+            unmarked = ExtractedTicket(
+                tiene_marca_anulado=False,
+                serie="G1M",
+                numero="0005454999",
+                motivo=motivo,
+                nota=nota,
+                valor_foto=2380,
+                confianza=0.95,
+            )
+            res = validate_ticket_for_annulment(
+                unmarked,
+                _open_lookup(valor=2380.0),
+                zona="39627",
+                now=self.before_close,
+            )
+            self.assertFalse(res.ok)
+            self.assertEqual(res.status_on_fail, "RECHAZADO")
+            self.assertIn("ANULADO", res.reason)
+
+            res_bypass = validate_ticket_for_annulment(
+                unmarked,
+                _open_lookup(valor=2380.0),
+                zona="39627",
+                require_anulado_mark=False,
+                now=self.before_close,
+            )
+            self.assertTrue(res_bypass.ok)
 
 
 class StorageAndHeuristicsTests(unittest.TestCase):
@@ -458,6 +498,7 @@ class VisionFailoverTests(unittest.TestCase):
                             "cedula_foto": "1243138673",
                             "loteria_foto": "DORMA",
                             "confianza": 0.96,
+                            "tiene_marca_anulado": True,
                         }
                     ],
                 }
@@ -633,6 +674,7 @@ class MultiTicketBatchTests(unittest.TestCase):
                 explicacion="Dos formularios no impresos",
                 formularios=[
                     ExtractedTicket(
+                        tiene_marca_anulado=True,
                         serie="G1S",
                         numero="0004957196",
                         motivo="NO IMPRESO",
@@ -642,6 +684,7 @@ class MultiTicketBatchTests(unittest.TestCase):
                         confianza=0.95,
                     ),
                     ExtractedTicket(
+                        tiene_marca_anulado=True,
                         serie="G1S",
                         numero="0004957197",
                         motivo="NO IMPRESO",
@@ -668,6 +711,86 @@ class MultiTicketBatchTests(unittest.TestCase):
             self.assertIn("G1S0004957196", reply)
             self.assertIn("G1S0004957197", reply)
             self.assertTrue(storage.is_message_processed("dual-msg-1"))
+
+    def test_processor_rejects_unmarked_ticket_with_whatsapp_reply_and_annuls_marked_in_batch(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".env").write_text("DRY_RUN=false\nREQUIRE_ANULADO_MARK=true\n", encoding="utf-8")
+            settings = Settings.load(root)
+            client = MagicMock()
+            client.buscar_formulario.side_effect = [
+                LookupResult(
+                    found=True,
+                    can_annul=True,
+                    zona="39628",
+                    serie="G1S",
+                    numero="0004957196",
+                    serie_completa="G1S0004957196",
+                    fecha_sorteo="31/12/2099",
+                    hora_final="23:00:00",
+                    valor=5000.0,
+                    documento="1002987941",
+                    modal_fields={"es_exento_minimo": "0", "firma_reglas": "sig1"},
+                ),
+                LookupResult(
+                    found=True,
+                    can_annul=True,
+                    zona="39628",
+                    serie="G1S",
+                    numero="0004957197",
+                    serie_completa="G1S0004957197",
+                    fecha_sorteo="31/12/2099",
+                    hora_final="23:00:00",
+                    valor=5000.0,
+                    documento="1002987941",
+                    modal_fields={"es_exento_minimo": "0", "firma_reglas": "sig2"},
+                ),
+            ]
+            client.registrar_anulacion.return_value = (True, "88801", {"mock": "1"}, "OK")
+            storage = AuditStorage(root / "test.db")
+            proc = AnnulmentProcessor(settings=settings, client=client, storage=storage)
+
+            batch = ExtractedBatch(
+                es_anulacion=True,
+                explicacion="Uno marcado, otro sin marca ANULADO",
+                formularios=[
+                    ExtractedTicket(
+                        tiene_marca_anulado=True,
+                        serie="G1S",
+                        numero="0004957196",
+                        motivo="NO IMPRESO",
+                        nota="No imprimio la serie",
+                        valor_foto=5000,
+                        confianza=0.95,
+                    ),
+                    ExtractedTicket(
+                        tiene_marca_anulado=False,
+                        serie="G1S",
+                        numero="0004957197",
+                        motivo="NO IMPRESO",
+                        nota="No imprimio la serie",
+                        valor_foto=5000,
+                        confianza=0.95,
+                    ),
+                ],
+            )
+            with patch("src.business.processor.extract_tickets_batch", return_value=batch):
+                outcomes, reply = proc.process_message(
+                    zona="39628",
+                    grupo="ANULADOS JAMUNDÍ",
+                    remitente="María",
+                    texto_mensaje="anular por favor",
+                    foto_path=root / "dual.jpg",
+                    wa_message_id="dual-mark-check-1",
+                )
+
+            self.assertEqual(len(outcomes), 2)
+            self.assertEqual(outcomes[0].estado, "ANULADO")
+            self.assertEqual(outcomes[1].estado, "RECHAZADO")
+            self.assertIn("ANULADO", outcomes[1].detalle)
+            self.assertIn("NO SE PUDO ANULAR", reply)
+            self.assertIn('no tiene escrita la palabra "ANULADO"', reply)
+            client.registrar_anulacion.assert_called_once()
 
 
 class PuntosVentaCatalogTests(unittest.TestCase):
@@ -759,6 +882,7 @@ class PuntosVentaCatalogTests(unittest.TestCase):
                 texto_mensaje="Hola buenas tardes me colaboras por favor",
                 override_extraction=ExtractedTicket(
                     es_anulacion=True,
+                    tiene_marca_anulado=True,
                     serie="G1S",
                     numero="0004970886",
                     motivo="BIEN IMPRESO",
@@ -817,6 +941,7 @@ class PuntosVentaCatalogTests(unittest.TestCase):
                 texto_mensaje="",
                 override_extraction=ExtractedTicket(
                     es_anulacion=True,
+                    tiene_marca_anulado=True,
                     serie="G1S",
                     numero="0004957196",
                     motivo="NO IMPRESO",
@@ -1011,6 +1136,7 @@ class DirectDBBackendTests(unittest.TestCase):
                 texto_mensaje="",
                 override_extraction=ExtractedTicket(
                     es_anulacion=True,
+                    tiene_marca_anulado=True,
                     serie="100",
                     numero="0004957196",
                     motivo="NO IMPRESO",
@@ -1150,6 +1276,7 @@ class AlertNotificationTests(unittest.TestCase):
                 texto_mensaje="",
                 override_extraction=ExtractedTicket(
                     es_anulacion=True,
+                    tiene_marca_anulado=True,
                     serie="G1S",
                     numero="0004957196",
                     motivo="NO IMPRESO",
@@ -1392,6 +1519,7 @@ class LearningMemoryTests(unittest.TestCase):
                 texto_mensaje="Hola buenas tardes se trabaron los engranajes",
                 override_extraction=ExtractedTicket(
                     es_anulacion=True,
+                    tiene_marca_anulado=True,
                     serie="G1S",
                     numero="0004957196",
                     motivo="MAL IMPRESO",
@@ -1489,6 +1617,7 @@ class QuincenazoDomingueroAndSerie100200Tests(unittest.TestCase):
             modal_fields={"codigo_loteria": "306", "nombre_loteria": "QUINCENAZO", "es_exento_minimo": "1"},
         )
         extracted_qzo = ExtractedTicket(
+            tiene_marca_anulado=True,
             serie="100",
             numero="0633507833",
             motivo="PROMOCIONAL",
@@ -1549,6 +1678,7 @@ class QuincenazoDomingueroAndSerie100200Tests(unittest.TestCase):
             documento="700534187",
         )
         extracted_200 = ExtractedTicket(
+            tiene_marca_anulado=True,
             serie="200",
             numero="0238463620",
             motivo="MAL IMPRESO",
@@ -1641,6 +1771,25 @@ class QuincenazoDomingueroAndSerie100200Tests(unittest.TestCase):
         )
         self.assertEqual(len(batch_6.formularios), 6)
         self.assertTrue(all(item.serie == "100" and item.valor_foto == 2000 for item in batch_6.formularios))
+
+    def test_vision_normalizes_tiene_marca_anulado(self) -> None:
+        from src.extraction.vision import _normalize_batch
+
+        batch = _normalize_batch(
+            {
+                "es_anulacion": True,
+                "explicacion": "Prueba marca",
+                "formularios": [
+                    {"serie": "G1M", "numero": "0005454999", "confianza": 0.9},
+                    {"serie": "G1M", "numero": "0005455000", "confianza": 0.9, "tiene_marca_anulado": False},
+                    {"serie": "G1M", "numero": "0005455001", "confianza": 0.9, "tiene_marca_anulado": True},
+                ],
+            },
+            motor="gemini:test",
+        )
+        self.assertFalse(batch.formularios[0].tiene_marca_anulado)
+        self.assertFalse(batch.formularios[1].tiene_marca_anulado)
+        self.assertTrue(batch.formularios[2].tiene_marca_anulado)
 
     def test_infer_motivo_and_non_annulment_guards_for_promo(self) -> None:
         from src.business.processor import _is_non_annulment_text
@@ -1740,6 +1889,303 @@ class AlertScheduleAndConfigTests(unittest.TestCase):
                 processor,
             )
             self.assertEqual(err["type"], "error")
+
+
+class PendingQueueAndManualRecoveryTests(unittest.TestCase):
+    def _make_lookup(self, *, serie: str = "G1M", numero: str = "0005454999", valor: float = 2400.0) -> LookupResult:
+        return LookupResult(
+            found=True,
+            can_annul=True,
+            zona="39627",
+            serie=serie,
+            numero=numero,
+            serie_completa=f"{serie}{numero}",
+            loteria="DORMA",
+            fecha_sorteo=datetime.now().strftime("%d/%m/%Y"),
+            hora_final="23:59:59",
+            valor=valor,
+            modal_fields={"ubcneg_trtrio_codigo": "101"},
+        )
+
+    def test_pending_migration_stats_filter_and_resolve_roundtrip(self) -> None:
+        import sqlite3
+        from contextlib import closing
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "legacy.db"
+            # Simular BD previa sin columnas resuelto_*
+            with closing(sqlite3.connect(db_path)) as conn, conn:
+                conn.execute(
+                    """
+                    CREATE TABLE solicitudes (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        created_at TEXT NOT NULL,
+                        wa_message_id TEXT UNIQUE,
+                        grupo TEXT NOT NULL,
+                        zona TEXT NOT NULL,
+                        remitente TEXT,
+                        foto_path TEXT,
+                        texto_mensaje TEXT,
+                        serie TEXT,
+                        numero TEXT,
+                        motivo TEXT,
+                        nota TEXT,
+                        observaciones TEXT,
+                        valor REAL,
+                        estado TEXT NOT NULL,
+                        codigo_generado TEXT,
+                        detalle TEXT,
+                        payload_json TEXT
+                    )
+                    """
+                )
+
+            storage = AuditStorage(db_path)
+            id_rev = storage.save_solicitud(
+                wa_message_id="w1",
+                grupo="Anulados",
+                zona="39627",
+                remitente="Ana",
+                foto_path="",
+                texto_mensaje="",
+                serie="G1M",
+                numero="0001111111",
+                motivo="",
+                nota="",
+                observaciones="",
+                valor=2000,
+                estado="REVISION_MANUAL",
+                codigo_generado=None,
+                detalle="Duda",
+            )
+            id_err = storage.save_solicitud(
+                wa_message_id="w2",
+                grupo="Anulados",
+                zona="39627",
+                remitente="Luis",
+                foto_path="",
+                texto_mensaje="",
+                serie="",
+                numero="",
+                motivo="",
+                nota="",
+                observaciones="",
+                valor=None,
+                estado="ERROR",
+                codigo_generado=None,
+                detalle="Cuota",
+            )
+            storage.save_solicitud(
+                wa_message_id="w3",
+                grupo="Anulados",
+                zona="39627",
+                remitente="Maria",
+                foto_path="",
+                texto_mensaje="",
+                serie="G1M",
+                numero="0002222222",
+                motivo="MAL IMPRESO",
+                nota="Impresion incompleta (termino de rollo)",
+                observaciones="",
+                valor=3000,
+                estado="ANULADO",
+                codigo_generado="999",
+                detalle="OK",
+            )
+
+            stats = storage.get_stats()
+            self.assertEqual(stats["pending_count"], 2)
+            self.assertEqual(stats["today_pending_count"], 2)
+
+            pending_list = storage.list_solicitudes(estado="PENDIENTES")
+            self.assertEqual(pending_list["total"], 2)
+            self.assertEqual({item["id"] for item in pending_list["items"]}, {id_rev, id_err})
+
+            resolved_rec = storage.mark_solicitud_resolved(id_rev, nota="Gestionado", resolved=True)
+            self.assertIsNotNone(resolved_rec)
+            self.assertTrue(bool(resolved_rec["resuelto_at"]))
+            self.assertEqual(resolved_rec["resuelto_nota"], "Gestionado")
+
+            self.assertEqual(storage.get_stats()["pending_count"], 1)
+            self.assertEqual([i["id"] for i in storage.list_solicitudes(estado="PENDIENTES")["items"]], [id_err])
+
+            reopened = storage.mark_solicitud_resolved(id_rev, resolved=False)
+            self.assertIsNotNone(reopened)
+            self.assertIsNone(reopened["resuelto_at"])
+            self.assertEqual(storage.get_stats()["pending_count"], 2)
+
+    def test_reprocess_record_creates_new_anulado_and_resolves_original(self) -> None:
+        from src.transport.bridge_worker import handle_command
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            img_path = root / "retry_sample.jpg"
+            Image.new("RGB", (64, 64), color=(255, 255, 255)).save(img_path)
+
+            (root / ".env").write_text(
+                "DRY_RUN=false\nREQUIRE_PRICE_MATCH=true\nBACKEND_MODE=db\n",
+                encoding="utf-8",
+            )
+            settings = Settings.load(root)
+            storage = AuditStorage(root / "bot.db")
+            client = MagicMock()
+            client.buscar_formulario.return_value = self._make_lookup()
+            client.registrar_anulacion.return_value = (True, "51200", {"codigo": "51200"}, "Anulación OK #51200")
+            processor = AnnulmentProcessor(settings=settings, client=client, storage=storage)
+
+            err_id = storage.save_solicitud(
+                wa_message_id="orig-err-1",
+                grupo="Anulados",
+                zona="39627",
+                remitente="Camila",
+                foto_path=str(img_path),
+                texto_mensaje="",
+                serie="",
+                numero="",
+                motivo="",
+                nota="",
+                observaciones="",
+                valor=None,
+                estado="ERROR",
+                codigo_generado=None,
+                detalle="Error temporal Gemini",
+            )
+
+            good_batch = ExtractedBatch(
+                es_anulacion=True,
+                explicacion="OK",
+                formularios=[
+                    ExtractedTicket(
+                        es_anulacion=True,
+                        tiene_marca_anulado=True,
+                        serie="G1M",
+                        numero="0005454999",
+                        motivo="MAL IMPRESO",
+                        nota="Impresion incompleta (termino de rollo)",
+                        observaciones="SE ACABO EL ROLLO",
+                        valor_foto=2400,
+                        confianza=0.95,
+                        motor="gemini:gemini-4-hydrogen",
+                    )
+                ],
+                motor="gemini:gemini-4-hydrogen",
+            )
+
+            with patch("src.business.processor.extract_tickets_batch", return_value=good_batch) as mock_ext:
+                resp = handle_command(
+                    {
+                        "id": 100,
+                        "cmd": "reprocess_record",
+                        "record_id": err_id,
+                        "texto_mensaje": "se acabo el rollo",
+                    },
+                    processor,
+                )
+
+            self.assertEqual(resp["type"], "reprocess_result")
+            self.assertEqual(resp["outcomes"][0]["estado"], "ANULADO")
+            self.assertEqual(resp["outcomes"][0]["codigo_generado"], "51200")
+            self.assertIn("ANULADO", resp["reply_text"])
+            self.assertEqual(mock_ext.call_args.args[1], "se acabo el rollo")
+
+            # Original quedó resuelto automáticamente
+            orig_after = storage.get_solicitud(err_id)
+            self.assertIsNotNone(orig_after)
+            self.assertTrue(bool(orig_after["resuelto_at"]))
+            self.assertEqual(orig_after["resuelto_por_id"], resp["outcomes"][0]["record_id"])
+            self.assertEqual(storage.get_stats()["pending_count"], 0)
+
+    def test_manual_annul_record_validates_price_and_resolves_pending(self) -> None:
+        from src.transport.bridge_worker import handle_command
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".env").write_text(
+                "DRY_RUN=false\nREQUIRE_PRICE_MATCH=true\nPRICE_TOLERANCE_COP=0\nBACKEND_MODE=db\n",
+                encoding="utf-8",
+            )
+            settings = Settings.load(root)
+            storage = AuditStorage(root / "bot.db")
+            client = MagicMock()
+            client.buscar_formulario.return_value = self._make_lookup(valor=4000.0)
+            client.registrar_anulacion.return_value = (True, "61300", {"codigo": "61300"}, "Anulación OK #61300")
+            processor = AnnulmentProcessor(settings=settings, client=client, storage=storage)
+
+            rev_id = storage.save_solicitud(
+                wa_message_id="orig-rev-1",
+                grupo="Anulados",
+                zona="39627",
+                remitente="Diana",
+                foto_path="",
+                texto_mensaje="error rollo",
+                serie="G1M",
+                numero="0005454999",
+                motivo="",
+                nota="",
+                observaciones="",
+                valor=4000.0,
+                estado="REVISION_MANUAL",
+                codigo_generado=None,
+                detalle="Falta motivo",
+            )
+
+            # Si el operador digita un precio distinto al de Oracle, sigue bloqueado por regla de negocio
+            mismatch_resp = handle_command(
+                {
+                    "id": 101,
+                    "cmd": "manual_annul_record",
+                    "record_id": rev_id,
+                    "serie": "G1M",
+                    "numero": "5454999",
+                    "motivo": "EN BLANCO",
+                    "nota": "Formulario impreso en papel blanco",
+                    "observaciones": "ROLLO BLANCO",
+                    "valor_foto": 3000,
+                },
+                processor,
+            )
+            self.assertEqual(mismatch_resp["type"], "manual_annul_result")
+            self.assertEqual(mismatch_resp["outcome"]["estado"], "REVISION_MANUAL")
+            client.registrar_anulacion.assert_not_called()
+            self.assertFalse(bool(storage.get_solicitud(rev_id)["resuelto_at"]))
+
+            # Con valor_foto omitido (verificado en pantalla), usa el de Oracle, anula y resuelve
+            ok_resp = handle_command(
+                {
+                    "id": 102,
+                    "cmd": "manual_annul_record",
+                    "record_id": rev_id,
+                    "serie": "G1M",
+                    "numero": "5454999",
+                    "motivo": "EN BLANCO",
+                    "nota": "Formulario impreso en papel blanco",
+                    "observaciones": "ROLLO BLANCO",
+                    "valor_foto": None,
+                },
+                processor,
+            )
+            self.assertEqual(ok_resp["outcome"]["estado"], "ANULADO")
+            self.assertEqual(ok_resp["outcome"]["codigo_generado"], "61300")
+            client.registrar_anulacion.assert_called_once()
+            self.assertTrue(bool(storage.get_solicitud(rev_id)["resuelto_at"]))
+            self.assertEqual(storage.get_stats()["pending_count"], 0)
+
+            # Comando resolve_record permite reabrir y volver a marcar
+            reopened = handle_command(
+                {"id": 103, "cmd": "resolve_record", "record_id": rev_id, "resolved": False},
+                processor,
+            )
+            self.assertTrue(reopened["ok"])
+            self.assertIsNone(reopened["record"]["resuelto_at"])
+            self.assertEqual(storage.get_stats()["pending_count"], 1)
+
+            reclosed = handle_command(
+                {"id": 104, "cmd": "resolve_record", "record_id": rev_id, "resolved": True, "nota": "Cerrado"},
+                processor,
+            )
+            self.assertTrue(reclosed["ok"])
+            self.assertEqual(reclosed["record"]["resuelto_nota"], "Cerrado")
+            self.assertEqual(storage.get_stats()["pending_count"], 0)
 
 
 if __name__ == "__main__":

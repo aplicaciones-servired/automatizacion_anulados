@@ -109,6 +109,7 @@ def validate_ticket_for_annulment(
     min_confidence: float = 0.75,
     require_price_match: bool = True,
     price_tolerance_cop: float = 0.0,
+    require_anulado_mark: bool = True,
     now: datetime | None = None,
 ) -> ValidationResult:
     """Valida lectura, coincidencia de serie/precio y reglas de `anulados_reglas.php`."""
@@ -136,6 +137,24 @@ def validate_ticket_for_annulment(
     if serie_zona_err:
         return ValidationResult(ok=False, status_on_fail="RECHAZADO", reason=serie_zona_err)
 
+    if lookup.already_annulled:
+        cod_txt = f" (código #{lookup.existing_codigo})" if lookup.existing_codigo else ""
+        return ValidationResult(
+            ok=False,
+            status_on_fail="DUPLICADO",
+            reason=f"El formulario {serie}{numero} ya aparece REGISTRADO / ANULADO en el aplicativo{cod_txt}.",
+        )
+
+    if require_anulado_mark and not extracted.tiene_marca_anulado:
+        return ValidationResult(
+            ok=False,
+            status_on_fail="RECHAZADO",
+            reason=(
+                'El formulario no tiene escrita la palabra "ANULADO" en la foto. '
+                'Por favor escriba "ANULADO" sobre el formulario y envíe nuevamente la foto.'
+            ),
+        )
+
     motivo = (extracted.motivo or "").strip().upper()
     if motivo not in VALID_MOTIVOS:
         return ValidationResult(
@@ -158,14 +177,6 @@ def validate_ticket_for_annulment(
             ok=False,
             status_on_fail="RECHAZADO",
             reason=f"El formulario {serie}{numero} no existe, su sorteo ya venció o no pertenece a la zona seleccionada.",
-        )
-
-    if lookup.already_annulled:
-        cod_txt = f" (código #{lookup.existing_codigo})" if lookup.existing_codigo else ""
-        return ValidationResult(
-            ok=False,
-            status_on_fail="DUPLICADO",
-            reason=f"El formulario {serie}{numero} ya aparece REGISTRADO / ANULADO en el aplicativo{cod_txt}.",
         )
 
     if lookup.closed:

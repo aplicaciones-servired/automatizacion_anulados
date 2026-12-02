@@ -165,9 +165,11 @@ function sanitizeConfig(config) {
     wa_alert_phone_offhours_39628: config.wa_alert_phone_offhours_39628 || '',
     wa_alert_phone_offhours_39627: config.wa_alert_phone_offhours_39627 || '',
     wa_process_last_on_start: Number(config.wa_process_last_on_start || 0),
+    wa_followup_text_seconds: Number(config.wa_followup_text_seconds ?? 6),
     min_confidence: Number(config.min_confidence || 0.75),
     require_price_match: Boolean(config.require_price_match),
     price_tolerance_cop: Number(config.price_tolerance_cop || 0),
+    require_anulado_mark: config.require_anulado_mark !== false,
     dashboard_host: config.dashboard_host || '0.0.0.0',
     dashboard_port: Number(config.dashboard_port || 8080),
     auth_enabled: Boolean(config.dashboard_password),
@@ -449,6 +451,8 @@ function createDashboardServer({ config, worker, getBotState, actions }) {
           'estado',
           'codigo_generado',
           'detalle',
+          'resuelto_at',
+          'resuelto_nota',
           'foto_name',
         ];
         const lines = [cols.join(',')];
@@ -462,6 +466,84 @@ function createDashboardServer({ config, worker, getBotState, actions }) {
           'Cache-Control': 'no-store',
         });
         res.end(csvContent);
+        return;
+      }
+
+      if (method === 'POST' && /^\/api\/records\/\d+\/reprocess$/.test(pathname)) {
+        const recordId = Number(pathname.split('/')[3]);
+        const body = await readJsonBody(req);
+        const cmdPayload = {
+          cmd: 'reprocess_record',
+          record_id: recordId,
+        };
+        if (body.texto_mensaje !== undefined && body.texto_mensaje !== null) {
+          cmdPayload.texto_mensaje = String(body.texto_mensaje);
+        }
+        const resp = await worker.sendCommand(cmdPayload);
+        let waReply = null;
+        if (body.send_wa_reply !== false && resp.reply_text && actions && typeof actions.sendGroupReply === 'function') {
+          waReply = await actions.sendGroupReply({
+            grupo: resp.grupo || '',
+            zona: resp.zona || '',
+            replyText: resp.reply_text,
+            originalWaMessageId: resp.original_wa_message_id || '',
+          });
+        }
+        broadcast('record_processed', {
+          record_id: recordId,
+          grupo: resp.grupo || '',
+          outcomes: resp.outcomes || [],
+        });
+        sendJson(res, 200, { ok: true, ...resp, wa_reply: waReply });
+        return;
+      }
+
+      if (method === 'POST' && /^\/api\/records\/\d+\/manual-annul$/.test(pathname)) {
+        const recordId = Number(pathname.split('/')[3]);
+        const body = await readJsonBody(req);
+        const resp = await worker.sendCommand({
+          cmd: 'manual_annul_record',
+          record_id: recordId,
+          serie: body.serie || '',
+          numero: body.numero || '',
+          motivo: body.motivo || '',
+          nota: body.nota || '',
+          observaciones: body.observaciones || '',
+          valor_foto: body.valor_foto ?? null,
+        });
+        let waReply = null;
+        if (body.send_wa_reply !== false && resp.reply_text && actions && typeof actions.sendGroupReply === 'function') {
+          waReply = await actions.sendGroupReply({
+            grupo: resp.grupo || '',
+            zona: resp.zona || '',
+            replyText: resp.reply_text,
+            originalWaMessageId: resp.original_wa_message_id || '',
+          });
+        }
+        broadcast('record_processed', {
+          record_id: recordId,
+          grupo: resp.grupo || '',
+          outcomes: resp.outcome ? [resp.outcome] : [],
+        });
+        sendJson(res, 200, { ok: true, ...resp, wa_reply: waReply });
+        return;
+      }
+
+      if (method === 'POST' && /^\/api\/records\/\d+\/resolve$/.test(pathname)) {
+        const recordId = Number(pathname.split('/')[3]);
+        const body = await readJsonBody(req);
+        const resp = await worker.sendCommand({
+          cmd: 'resolve_record',
+          record_id: recordId,
+          resolved: body.resolved !== false,
+          nota: String(body.nota || ''),
+        });
+        if (!resp.ok) {
+          sendJson(res, 404, { error: 'Registro no encontrado.' });
+          return;
+        }
+        broadcast('record_processed', { record_id: recordId });
+        sendJson(res, 200, { ok: true, record: resp.record || null });
         return;
       }
 

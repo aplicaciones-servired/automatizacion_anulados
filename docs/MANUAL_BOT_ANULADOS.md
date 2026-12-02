@@ -169,10 +169,12 @@ Usa [.env.example](file:///d:/proyectos_new/automatizacion_anulados/.env.example
 | `WA_REPLY_IN_DRY_RUN` | `false` | Controla si responde en WhatsApp cuando `DRY_RUN=true`. |
 | `WA_ALERT_PHONE` | `573242675789` | Número privado que recibe alertas de fallos (`RECHAZADO`, `REVISION_MANUAL`, `ERROR`). |
 | `WA_PROCESS_LAST_ON_START` | `2` | Cantidad de fotos recientes por grupo a revisar automáticamente al iniciar. |
+| `WA_FOLLOWUP_TEXT_SECONDS` | `6` | Segundos de espera tras una foto para adjuntar texto aclaratorio enviado aparte (`0` = deshabilitado). |
 | `WA_POLL_SECONDS`, `WA_HEADLESS` | `6`, `false` | Usados por el modo respaldo Playwright (`run_bot.py`). |
 | `MIN_CONFIDENCE` | `0.75` | Confianza mínima (0.0 a 1.0) exigida a Gemini para anular automáticamente. |
 | `REQUIRE_PRICE_MATCH` | `true` | Exige que el precio leído en la foto/texto coincida con Oracle. |
 | `PRICE_TOLERANCE_COP` | `0` | Tolerancia en pesos para la comparación de precio (`0` = coincidencia exacta). |
+| `REQUIRE_ANULADO_MARK` | `true` | Exige que en la foto aparezca escrita o marcada la palabra `ANULADO` sobre el formulario; si falta, rechaza y solicita escribirla. |
 | `DASHBOARD_HOST` | `0.0.0.0` | Interfaz de red donde escucha el panel web (`0.0.0.0` permite acceso desde la red/Docker). |
 | `DASHBOARD_PORT` | `8080` | Puerto HTTP del panel web (QR, métricas, registros y logs). |
 | `DASHBOARD_PASSWORD` | `(vacío)` | Si defines una clave, protege el acceso al panel web con pantalla de inicio de sesión. |
@@ -326,7 +328,8 @@ automatizacion_anulados/
 1. **Detección, catch-up y cola FIFO ([wa_bridge/index.js](file:///d:/proyectos_new/automatizacion_anulados/wa_bridge/index.js))**
    - Al arrancar, Node lanza `python -u -m src.transport.bridge_worker` (`PYTHONUTF8=1`) y espera el evento `ready` con la configuración saneada.
    - Una vez conectado a WhatsApp Web con `LocalAuth`, escucha `message_create` y en el evento `ready` consulta los últimos mensajes (`fetchMessages({ limit: 15 })`) filtrando hasta `WA_PROCESS_LAST_ON_START` fotos por grupo monitoreado.
-   - Cada imagen pasa por deduplicación en memoria (`seenIds`) y verificación `is_processed` en SQLite, entrando a una **cola FIFO secuencial** (`fifoQueue`) para que ninguna solicitud se cruce o pierda cuando llegan varias al mismo tiempo.
+   - Cada imagen pasa por deduplicación en memoria (`seenIds`) y verificación `is_processed` en SQLite; las fotos en vivo esperan `WA_FOLLOWUP_TEXT_SECONDS` para adjuntar cualquier mensaje aclaratorio enviado aparte por el mismo remitente antes de entrar a la **cola FIFO secuencial** (`fifoQueue`).
+   - Desde el **Panel Web** también puedes consultar la **bandeja de pendientes** (`REVISION_MANUAL` / `ERROR` sin resolver), **reprocesar** con Gemini, **corregir y anular manualmente** (con respuesta opcional en WhatsApp) o marcar un caso como resuelto.
    - Descarga la imagen en base64 mediante `msg.downloadMedia()` (con reintentos) y la guarda en `data/fotos/`.
 
 2. **Extracción visual multi-formulario ([src/extraction/vision.py](file:///d:/proyectos_new/automatizacion_anulados/src/extraction/vision.py))**

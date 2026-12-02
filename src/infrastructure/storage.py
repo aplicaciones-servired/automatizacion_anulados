@@ -61,10 +61,24 @@ class AuditStorage:
                     estado TEXT NOT NULL,
                     codigo_generado TEXT,
                     detalle TEXT,
-                    payload_json TEXT
+                    payload_json TEXT,
+                    resuelto_at TEXT,
+                    resuelto_nota TEXT NOT NULL DEFAULT '',
+                    resuelto_por_id INTEGER
                 )
                 """
             )
+            existing_cols = {
+                str(row["name"]).lower()
+                for row in conn.execute("PRAGMA table_info(solicitudes)").fetchall()
+            }
+            for col_name, col_def in (
+                ("resuelto_at", "TEXT"),
+                ("resuelto_nota", "TEXT NOT NULL DEFAULT ''"),
+                ("resuelto_por_id", "INTEGER"),
+            ):
+                if col_name not in existing_cols:
+                    conn.execute(f"ALTER TABLE solicitudes ADD COLUMN {col_name} {col_def}")
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_ticket_estado ON solicitudes (zona, serie, numero, estado)"
             )
@@ -268,11 +282,34 @@ class AuditStorage:
                     }
                 )
 
+            pending_count = int(
+                conn.execute(
+                    """
+                    SELECT COUNT(*) FROM solicitudes
+                    WHERE UPPER(estado) IN ('REVISION_MANUAL', 'ERROR')
+                      AND COALESCE(resuelto_at, '') = ''
+                    """
+                ).fetchone()[0]
+            )
+            today_pending_count = int(
+                conn.execute(
+                    """
+                    SELECT COUNT(*) FROM solicitudes
+                    WHERE UPPER(estado) IN ('REVISION_MANUAL', 'ERROR')
+                      AND COALESCE(resuelto_at, '') = ''
+                      AND created_at LIKE ?
+                    """,
+                    (today_like,),
+                ).fetchone()[0]
+            )
+
             return {
                 "total": total,
                 "today_total": today_total,
                 "by_estado": by_estado,
                 "today_by_estado": today_by_estado,
+                "pending_count": pending_count,
+                "today_pending_count": today_pending_count,
                 "by_zona": by_zona,
                 "valor_anulado_total": float(valor_row["total_valor"] or 0.0) if valor_row else 0.0,
                 "valor_anulado_hoy": float(valor_row["today_valor"] or 0.0) if valor_row else 0.0,
@@ -285,6 +322,7 @@ class AuditStorage:
         estado: str = "",
         zona: str = "",
         search: str = "",
+        pending_only: bool = False,
         limit: int = 50,
         offset: int = 0,
     ) -> dict[str, Any]:
@@ -293,7 +331,9 @@ class AuditStorage:
         params: list[Any] = []
 
         estado_clean = (estado or "").strip().upper()
-        if estado_clean:
+        if pending_only or estado_clean == "PENDIENTES":
+            clauses.append("UPPER(estado) IN ('REVISION_MANUAL', 'ERROR') AND COALESCE(resuelto_at, '') = ''")
+        elif estado_clean:
             clauses.append("UPPER(estado) = ?")
             params.append(estado_clean)
 
@@ -349,6 +389,62 @@ class AuditStorage:
                 (int(record_id),),
             ).fetchone()
             return self._row_to_dict(row) if row else None
+
+    def mark_solicitud_resolved(
+        self,
+        record_id: int,
+        *,
+        nota: str = "",
+        resuelto_por_id: int | None = None,
+        resolved: bool = True,
+        include_attempts: bool = False,
+    ) -> dict[str, Any] | None:
+        """Marca o reabre una solicitud pendiente (REVISION_MANUAL / ERROR) y retorna el registro actualizado."""
+        rid = int(record_id)
+        with closing(self._connect()) as conn, conn:
+            existing = conn.execute(
+                "SELECT id FROM solicitudes WHERE id = ? LIMIT 1",
+                (rid,),
+            ).fetchone()
+            if existing is None:
+                return None
+            if resolved:
+                now_iso = datetime.now().isoformat(timespec="seconds")
+                clean_nota = (nota or "").strip()[:300]
+                if include_attempts:
+                    conn.execute(
+                        """
+                        UPDATE solicitudes
+                        SET resuelto_at = ?, resuelto_nota = ?, resuelto_por_id = ?
+                        WHERE id = ?
+                           OR (
+                               (wa_message_id LIKE ? OR wa_message_id LIKE ?)
+                               AND UPPER(estado) IN ('REVISION_MANUAL', 'ERROR')
+                               AND COALESCE(resuelto_at, '') = ''
+                               AND id != COALESCE(?, -1)
+                           )
+                        """,
+                        (now_iso, clean_nota, resuelto_por_id, rid, f"retry:{rid}:%", f"manual:{rid}:%", resuelto_por_id),
+                    )
+                else:
+                    conn.execute(
+                        """
+                        UPDATE solicitudes
+                        SET resuelto_at = ?, resuelto_nota = ?, resuelto_por_id = ?
+                        WHERE id = ?
+                        """,
+                        (now_iso, clean_nota, resuelto_por_id, rid),
+                    )
+            else:
+                conn.execute(
+                    """
+                    UPDATE solicitudes
+                    SET resuelto_at = NULL, resuelto_nota = '', resuelto_por_id = NULL
+                    WHERE id = ?
+                    """,
+                    (rid,),
+                )
+        return self.get_solicitud(rid)
 
     @staticmethod
     def _normalize_learning_target(tipo: str, valor_objetivo: str) -> str:

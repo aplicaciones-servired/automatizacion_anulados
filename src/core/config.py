@@ -95,9 +95,11 @@ class Settings:
     wa_alert_phone_offhours_39628: str
     wa_alert_phone_offhours_39627: str
     wa_process_last_on_start: int
+    wa_followup_text_seconds: int
     min_confidence: float
     require_price_match: bool
     price_tolerance_cop: float
+    require_anulado_mark: bool
     dashboard_host: str
     dashboard_port: int
     dashboard_password: str
@@ -185,9 +187,11 @@ class Settings:
                 get("WA_ALERT_PHONE_OFFHOURS_39627", get("WA_ALERT_PHONE_OFFHOURS_YUMBO", "3188095393"))
             ),
             wa_process_last_on_start=max(0, int(get("WA_PROCESS_LAST_ON_START", "2") or "2")),
+            wa_followup_text_seconds=max(0, min(int(get("WA_FOLLOWUP_TEXT_SECONDS", "6") or "6"), 30)),
             min_confidence=float(get("MIN_CONFIDENCE", "0.75") or "0.75"),
             require_price_match=_as_bool(get("REQUIRE_PRICE_MATCH", "true"), True),
             price_tolerance_cop=float(get("PRICE_TOLERANCE_COP", "0") or "0"),
+            require_anulado_mark=_as_bool(get("REQUIRE_ANULADO_MARK", "true"), True),
             dashboard_host=(get("DASHBOARD_HOST", "0.0.0.0") or "0.0.0.0").strip(),
             dashboard_port=int(get("DASHBOARD_PORT", "8080") or "8080"),
             dashboard_password=get("DASHBOARD_PASSWORD", ""),

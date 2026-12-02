@@ -6,6 +6,8 @@ import logging
 import re
 import unicodedata
 from pathlib import Path
+from typing import Any
+from uuid import uuid4
 
 from src.core.config import Settings
 from src.infrastructure.control_anulados import ControlAnuladosClient
@@ -287,6 +289,7 @@ class AnnulmentProcessor:
         wa_message_id: str | None = None,
         override_extraction: ExtractedTicket | None = None,
         persist: bool = True,
+        require_price_match_override: bool | None = None,
     ) -> ProcessOutcome:
         empresa = ZONA_NAMES.get(zona, zona)
 
@@ -430,8 +433,13 @@ class AnnulmentProcessor:
             lookup,
             zona=zona,
             min_confidence=self.settings.min_confidence,
-            require_price_match=self.settings.require_price_match,
+            require_price_match=(
+                self.settings.require_price_match
+                if require_price_match_override is None
+                else require_price_match_override
+            ),
             price_tolerance_cop=self.settings.price_tolerance_cop,
+            require_anulado_mark=self.settings.require_anulado_mark,
         )
 
         if not validation.ok:
@@ -614,6 +622,119 @@ class AnnulmentProcessor:
         except Exception as exc:
             logger.debug("Auto-aprendizaje omitido sin afectar operación: %s", exc)
 
+    def _load_manageable_record(self, record_id: int) -> dict[str, Any]:
+        rec = self.storage.get_solicitud(int(record_id))
+        if not rec:
+            raise ValueError("Solicitud no encontrada.")
+        if str(rec.get("estado") or "").upper() == "ANULADO":
+            raise ValueError("Esta solicitud ya fue anulada.")
+        return rec
+
+    def reprocess_record(
+        self,
+        record_id: int,
+        *,
+        texto_mensaje: str | None = None,
+    ) -> tuple[list[ProcessOutcome], str, dict[str, Any]]:
+        """Reintenta la lectura con Gemini y todas las reglas de negocio sobre una solicitud previa."""
+        rec = self._load_manageable_record(record_id)
+        foto_path_str = str(rec.get("foto_path") or "").strip()
+        if not foto_path_str or not Path(foto_path_str).is_file():
+            raise ValueError("La foto original ya no existe en disco.")
+
+        texto_final = str(rec.get("texto_mensaje") or "") if texto_mensaje is None else str(texto_mensaje)
+        retry_msg_id = f"retry:{record_id}:{uuid4().hex[:8]}"
+
+        outcomes, reply_text = self.process_message(
+            zona=str(rec["zona"]),
+            grupo=str(rec["grupo"]),
+            remitente=str(rec.get("remitente") or ""),
+            texto_mensaje=texto_final,
+            foto_path=Path(foto_path_str),
+            wa_message_id=retry_msg_id,
+            persist=True,
+        )
+
+        if any(o.estado in {"ANULADO", "DRY_RUN", "DUPLICADO", "IGNORADO"} for o in outcomes):
+            states_txt = ", ".join(o.estado for o in outcomes)
+            first_id = next((o.record_id for o in outcomes if o.record_id is not None), None)
+            self.storage.mark_solicitud_resolved(
+                int(record_id),
+                nota=f"Reprocesado -> {states_txt}",
+                resuelto_por_id=first_id,
+                resolved=True,
+                include_attempts=True,
+            )
+
+        updated_rec = self.storage.get_solicitud(int(record_id)) or rec
+        return (outcomes, reply_text, updated_rec)
+
+    def manual_annul_record(
+        self,
+        record_id: int,
+        *,
+        serie: str,
+        numero: str,
+        motivo: str,
+        nota: str,
+        observaciones: str = "",
+        valor_foto: int | None = None,
+    ) -> tuple[ProcessOutcome, str, dict[str, Any]]:
+        """Ejecuta una anulación validando los datos corregidos manualmente desde el panel web."""
+        rec = self._load_manageable_record(record_id)
+
+        serie_clean = (serie or "").strip().upper()
+        numero_clean = normalize_numero(numero or "")
+        motivo_clean = (motivo or "").strip().upper()
+        nota_clean = (nota or "").strip()
+        obs_clean = (observaciones or "").strip()
+
+        if valor_foto is not None and int(valor_foto) > 0:
+            valor_int: int | None = int(valor_foto)
+            require_price_override: bool | None = None
+        else:
+            valor_int = None
+            require_price_override = False
+
+        ticket = ExtractedTicket(
+            es_anulacion=True,
+            tiene_marca_anulado=True,
+            serie=serie_clean or None,
+            numero=numero_clean or None,
+            motivo=motivo_clean or None,
+            nota=nota_clean or None,
+            observaciones=obs_clean,
+            valor_foto=valor_int,
+            confianza=1.0,
+            explicacion=f"Corrección manual desde panel web (origen #{record_id})",
+            motor="manual:web",
+        )
+
+        foto_path_str = str(rec.get("foto_path") or "").strip()
+        outcome = self.process_request(
+            zona=str(rec["zona"]),
+            grupo=str(rec["grupo"]),
+            remitente=str(rec.get("remitente") or ""),
+            texto_mensaje=str(rec.get("texto_mensaje") or ""),
+            foto_path=Path(foto_path_str) if foto_path_str else None,
+            wa_message_id=f"manual:{record_id}:{uuid4().hex[:8]}",
+            override_extraction=ticket,
+            persist=True,
+            require_price_match_override=require_price_override,
+        )
+
+        if outcome.estado in {"ANULADO", "DRY_RUN", "DUPLICADO", "IGNORADO"}:
+            self.storage.mark_solicitud_resolved(
+                int(record_id),
+                nota=f"Corrección manual -> {outcome.estado}",
+                resuelto_por_id=outcome.record_id,
+                resolved=True,
+                include_attempts=True,
+            )
+
+        updated_rec = self.storage.get_solicitud(int(record_id)) or rec
+        return (outcome, outcome.reply_text, updated_rec)
+
     def _save(
         self,
         outcome: ProcessOutcome,
@@ -623,7 +744,7 @@ class AnnulmentProcessor:
         foto_path: Path | None,
         texto_mensaje: str,
     ) -> int:
-        return self.storage.save_solicitud(
+        saved_id = self.storage.save_solicitud(
             wa_message_id=wa_message_id,
             grupo=grupo,
             zona=outcome.zona,
@@ -641,3 +762,5 @@ class AnnulmentProcessor:
             detalle=outcome.detalle,
             payload=outcome.payload_simulado,
         )
+        outcome.record_id = saved_id
+        return saved_id

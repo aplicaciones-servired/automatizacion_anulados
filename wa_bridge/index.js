@@ -7,6 +7,7 @@ const { spawn } = require('child_process');
 const qrcode = require('qrcode-terminal');
 const { Client, LocalAuth } = require('whatsapp-web.js');
 const { createDashboardServer } = require('./dashboard');
+const { PendingPhotoBuffer, isLikelyBotReply } = require('./followup');
 
 const ROOT_DIR = path.resolve(__dirname, '..');
 
@@ -333,7 +334,7 @@ async function main() {
   }
 
   async function processQueueItem(item) {
-    const { msg, chat, groupInfo } = item;
+    const { msg, chat, groupInfo, extraTexts = [] } = item;
     const waMessageId = getPrimaryMessageId(msg);
 
     const statusResp = await worker.sendCommand({
@@ -357,7 +358,21 @@ async function main() {
     fs.writeFileSync(fotoPath, Buffer.from(media.data, 'base64'));
 
     const remitente = await resolveSenderName(msg);
-    const textoMensaje = msg.body || '';
+    const textParts = [];
+    if (msg.body && String(msg.body).trim()) {
+      textParts.push(String(msg.body).trim());
+    }
+    for (const extra of extraTexts) {
+      if (extra && String(extra).trim()) {
+        textParts.push(String(extra).trim());
+      }
+    }
+    const textoMensaje = textParts.join('\n');
+    if (extraTexts.length > 0) {
+      logInfo(
+        `Texto aclaratorio adjuntado (${extraTexts.length} mensaje(s)) a msg=${waMessageId}: '${textoMensaje.slice(0, 120)}'`
+      );
+    }
     botState.current_item = {
       grupo: chat.name || groupInfo.name,
       zona: groupInfo.zona,
@@ -454,15 +469,86 @@ async function main() {
     }
   }
 
-  function enqueueMessage(msg, chat, groupInfo) {
+  const followupWindowMs = Math.max(0, Number(config.wa_followup_text_seconds ?? 6)) * 1000;
+  const followupBuffer = new PendingPhotoBuffer({
+    windowMs: followupWindowMs,
+    onFlush: (entry) => {
+      enqueueMessage(entry.msg, entry.chat, entry.groupInfo, entry.extraTexts);
+    },
+  });
+
+  function enqueueMessage(msg, chat, groupInfo, extraTexts = []) {
     if (!markSeen(msg)) return false;
-    fifoQueue.push({ msg, chat, groupInfo });
+    fifoQueue.push({
+      msg,
+      chat,
+      groupInfo,
+      extraTexts: Array.isArray(extraTexts) ? extraTexts : [],
+    });
     logInfo(`Foto encolada (${fifoQueue.length} en espera) de '${chat.name}' msg=${getPrimaryMessageId(msg)}.`);
     syncQueueCount();
     if (!botState.paused) {
       void drainQueue();
     }
     return true;
+  }
+
+  async function sendGroupReply({ grupo, zona, replyText, originalWaMessageId }) {
+    if (!replyText) {
+      return { sent: false, reason: 'Sin texto de respuesta.' };
+    }
+    if (config.dry_run && !config.wa_reply_in_dry_run) {
+      return { sent: false, reason: 'DRY_RUN activo sin respuestas en WhatsApp.' };
+    }
+    if (!activeClient || botState.status !== 'ready') {
+      return { sent: false, reason: 'WhatsApp no está conectado.' };
+    }
+
+    const normGrupo = normalizeGroupName(grupo);
+    let targetEntry =
+      monitoredChatEntries.find((e) => normalizeGroupName(e.chat.name) === normGrupo) ||
+      monitoredChatEntries.find((e) => String(e.groupInfo.zona) === String(zona));
+
+    if (!targetEntry) {
+      try {
+        const chats = await activeClient.getChats();
+        for (const c of chats) {
+          if (!c.isGroup) continue;
+          const gInfo = groupLookup.get(normalizeGroupName(c.name));
+          if (
+            (normGrupo && normalizeGroupName(c.name) === normGrupo) ||
+            (gInfo && String(gInfo.zona) === String(zona))
+          ) {
+            targetEntry = { chat: c, groupInfo: gInfo || { name: c.name, zona: String(zona) } };
+            break;
+          }
+        }
+      } catch (err) {
+        return { sent: false, reason: err.message };
+      }
+    }
+
+    if (!targetEntry || !targetEntry.chat) {
+      return { sent: false, reason: `Grupo no encontrado en WhatsApp (${grupo || zona}).` };
+    }
+
+    try {
+      if (originalWaMessageId) {
+        const recent = await targetEntry.chat.fetchMessages({ limit: 30 });
+        const orig = recent.find((m) => getMessageDedupKeys(m).includes(String(originalWaMessageId)));
+        if (orig) {
+          await orig.reply(replyText);
+          logInfo(`Respuesta con cita enviada tras gestión web en '${targetEntry.chat.name}'.`);
+          return { sent: true, mode: 'reply' };
+        }
+      }
+      await targetEntry.chat.sendMessage(replyText);
+      logInfo(`Respuesta directa enviada tras gestión web en '${targetEntry.chat.name}'.`);
+      return { sent: true, mode: 'direct' };
+    } catch (err) {
+      logWarn(`No se pudo enviar respuesta en WhatsApp tras gestión web: ${err.message}`);
+      return { sent: false, reason: err.message };
+    }
   }
 
   async function runCatchupOnChats(customLimit = null) {
@@ -615,8 +701,13 @@ async function main() {
 
     client.on('message_create', async (msg) => {
       try {
-        if (!msg.hasMedia || msg.type !== 'image') return;
+        const isImage = Boolean(msg.hasMedia && msg.type === 'image');
+        const rawBody = typeof msg.body === 'string' ? msg.body.trim() : '';
+        const isText = Boolean(!msg.hasMedia && rawBody);
+        if (!isImage && !isText) return;
         if (msg.fromMe && !config.wa_process_own_photos) return;
+        if (isText && msg.fromMe && isLikelyBotReply(rawBody)) return;
+        if (isText && followupBuffer.pendingCount() === 0) return;
 
         const chat = await msg.getChat();
         if (!chat || !chat.isGroup) return;
@@ -624,7 +715,23 @@ async function main() {
         const groupInfo = groupLookup.get(normalizeGroupName(chat.name));
         if (!groupInfo) return;
 
-        enqueueMessage(msg, chat, groupInfo);
+        const chatKey = (chat.id && chat.id._serialized) || normalizeGroupName(chat.name);
+        const senderKey = msg.author || msg.from || (msg.fromMe ? 'me' : 'unknown');
+        const bufferKey = `${chatKey}::${senderKey}`;
+
+        if (isImage) {
+          const buffered = followupBuffer.addPhoto(bufferKey, { msg, chat, groupInfo });
+          if (buffered) {
+            logInfo(
+              `Foto recibida en '${chat.name}'; esperando hasta ${Math.round(followupWindowMs / 1000)}s por texto aclaratorio (msg=${getPrimaryMessageId(msg)}).`
+            );
+          }
+          return;
+        }
+
+        if (followupBuffer.attachText(bufferKey, rawBody)) {
+          logInfo(`Texto aclaratorio asociado a foto pendiente en '${chat.name}': '${rawBody.slice(0, 80)}'`);
+        }
       } catch (err) {
         logError(`Error recibiendo message_create: ${err.message}`);
       }
@@ -688,6 +795,7 @@ async function main() {
         await restartWhatsAppClient(true);
         return { logged_out: true };
       },
+      sendGroupReply,
     },
   });
 
@@ -719,6 +827,7 @@ async function main() {
     if (shuttingDown) return;
     shuttingDown = true;
     logInfo(`Recibida señal ${signalName}; cerrando puente...`);
+    followupBuffer.clearAll();
     if (activeClient) {
       try {
         await activeClient.destroy();

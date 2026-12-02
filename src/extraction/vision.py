@@ -87,6 +87,13 @@ _ITEM_SCHEMA = {
             "type": "number",
             "description": "Nivel de confianza entre 0.0 y 1.0 sobre serie, numero, precio y motivo.",
         },
+        "tiene_marca_anulado": {
+            "type": "boolean",
+            "description": (
+                "true UNICAMENTE si en la FOTO aparece escrita a mano, rayada o sellada sobre este formulario/papel "
+                "la palabra ANULADO, ANULADA o ANULADOS. false si no aparece escrita en la foto (aunque el mensaje de WhatsApp diga anular o anulado)."
+            ),
+        },
     },
     "required": [
         "serie",
@@ -99,6 +106,7 @@ _ITEM_SCHEMA = {
         "loteria_foto",
         "punto_venta_foto",
         "confianza",
+        "tiene_marca_anulado",
     ],
 }
 
@@ -157,6 +165,7 @@ Reglas de lectura de la foto:
      motivo = `BIEN IMPRESO`, y nota = `Error en la loteria` o `Error en el valor del formulario` o `Error en el numero de serie` segun corresponda.
 4. Si un dato es dudoso o ilegible, o si el texto de WhatsApp indica una serie o un precio distinto al visible en la foto, NO lo inventes: pon `confianza` menor a 0.50 y explicalo en `explicacion`.
 5. Si en la foto (manuscrito) o en el texto de WhatsApp aparece el nombre o numero del punto de venta (ej. 'Portal Jamundi 2', 'Carbonero', 'Punto 88', 'Pto 27', 'Terranova 3'), escribelo tal cual en `punto_venta_foto` (sin incluir el nombre del vendedor ni la cedula). Si no aparece, deja cadena vacia.
+6. **MARCA OBLIGATORIA "ANULADO" EN LA FOTO (`tiene_marca_anulado`)**: Verifica en la **imagen** si sobre cada formulario o nota manuscrita aparece escrita, marcada con lapicero/marcador/lapiz o sellada la palabra `ANULADO` (o `ANULADA` / `ANULADOS`). Si hay varios formularios en la misma foto, evalua cada uno (o si la palabra `ANULADO` cruza claramente el grupo de tiquetes). Pon `tiene_marca_anulado = true` SOLO si la palabra es visible fisicamente dentro de la foto; si no esta escrita sobre el formulario en la foto, pon `tiene_marca_anulado = false` aunque el texto del mensaje de WhatsApp diga "anular" o "anulado".
 
 Responde unicamente con el JSON solicitado."""
 
@@ -232,9 +241,11 @@ def _normalize_item(raw: dict, *, es_anulacion: bool, explicacion: str, motor: s
     obs = str(raw.get("observaciones") or "").strip()
     conf = float(raw.get("confianza") or 0.0)
     conf = max(0.0, min(1.0, conf))
+    tiene_marca_anulado = bool(raw.get("tiene_marca_anulado", False))
 
     return ExtractedTicket(
         es_anulacion=es_anulacion,
+        tiene_marca_anulado=tiene_marca_anulado,
         serie=serie,
         numero=numero,
         motivo=motivo,
@@ -529,10 +540,12 @@ def extract_with_local_ocr(image_path: Path, message_text: str) -> ExtractedTick
     valor_foto = int(valor_digits) if valor_digits else None
     pv_match = re.search(r"\b(?:PUNTO|PTO|PDV)\s*#?\s*\d{1,3}\b", combined.upper())
     punto_venta_foto = pv_match.group(0) if pv_match else None
+    tiene_marca_anulado = bool(re.search(r"ANULAD[OA]S?", ocr_text.upper()))
     conf = 0.8 if (serie and numero and motivo and nota) else 0.4
 
     return ExtractedTicket(
         es_anulacion=True,
+        tiene_marca_anulado=tiene_marca_anulado,
         serie=serie,
         numero=numero,
         motivo=motivo,

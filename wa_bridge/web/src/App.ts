@@ -34,7 +34,13 @@ export class DashboardApp {
   constructor() {
     this.api = new ApiClient(() => this.showLogin());
 
-    this.panelView = new PanelView(() => this.switchTab("records"));
+    this.panelView = new PanelView(
+      () => this.switchTab("records"),
+      () => {
+        this.recordsView.selectEstado("PENDIENTES");
+        this.switchTab("records");
+      }
+    );
     this.chartsView = new ChartsView(this.api, this.toast);
     this.recordsView = new RecordsView(this.api, (recent) => this.panelView.renderRecent(recent));
     this.logsView = new LogsView(this.api);
@@ -59,6 +65,11 @@ export class DashboardApp {
         if (this.activeTab === "learning") {
           await this.learningView.load();
         }
+      },
+      onRecordUpdated: async () => {
+        await this.loadStats();
+        await this.recordsView.load();
+        await this.learningView.refreshBadge();
       },
     });
   }
@@ -154,6 +165,11 @@ export class DashboardApp {
   private async loadStats(): Promise<void> {
     const stats: StatsResponse = await this.api.getStats();
     Formatters.byId<HTMLElement>("nav-records-count").textContent = String(Number(stats.total || 0));
+    const pendingCount = Number(stats.pending_count || 0);
+    const navPendingEl = Formatters.byId<HTMLElement>("nav-pending-count");
+    navPendingEl.textContent = String(pendingCount);
+    navPendingEl.classList.toggle("hidden", pendingCount <= 0);
+    Formatters.byId<HTMLElement>("chip-pending-count").textContent = `(${pendingCount})`;
     this.panelView.renderKpis(stats);
     this.chartsView.render(stats);
   }
