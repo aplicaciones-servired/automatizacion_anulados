@@ -209,7 +209,7 @@ class AnnulmentProcessor:
             return ([ignored], "")
 
         try:
-            learning_ctx = self.storage.build_gemini_learning_context(zona)
+            learning_ctx = self.storage.build_gemini_learning_context(zona, record_instruction_hits=True)
             extract_kwargs: dict[str, object] = {
                 "gemini_api_key": self.settings.gemini_api_key,
                 "gemini_model": self.settings.gemini_model,
@@ -318,7 +318,7 @@ class AnnulmentProcessor:
             if override_extraction is not None:
                 extracted = override_extraction
             elif foto_path is not None:
-                learning_ctx = self.storage.build_gemini_learning_context(zona)
+                learning_ctx = self.storage.build_gemini_learning_context(zona, record_instruction_hits=True)
                 extract_kwargs: dict[str, object] = {
                     "gemini_api_key": self.settings.gemini_api_key,
                     "gemini_model": self.settings.gemini_model,
@@ -414,16 +414,35 @@ class AnnulmentProcessor:
                     self._save(outcome, wa_message_id, grupo, remitente, foto_path, texto_mensaje)
                 return outcome
 
-        if not (extracted.motivo and extracted.nota):
-            learned_mot = self.storage.find_motivo_pattern(texto_mensaje, zona)
+        if override_extraction is None or (override_extraction.motor or "") != "manual:web":
+            learned_mot = self.storage.find_motivo_pattern(texto_mensaje, zona, record_hit=False)
+            if learned_mot is None and extracted.observaciones:
+                learned_mot = self.storage.find_motivo_pattern(extracted.observaciones, zona, record_hit=False)
             if learned_mot:
                 updates: dict[str, str] = {}
-                if not extracted.motivo and learned_mot.get("motivo"):
-                    updates["motivo"] = str(learned_mot["motivo"])
-                if not extracted.nota and learned_mot.get("nota"):
-                    updates["nota"] = str(learned_mot["nota"])
-                if updates:
-                    extracted = extracted.model_copy(update=updates)
+                mot_rule = str(learned_mot.get("motivo") or "").strip()
+                nota_rule = str(learned_mot.get("nota") or "").strip()
+                is_manual_rule = str(learned_mot.get("origen") or "").lower() == "manual"
+                if is_manual_rule:
+                    if mot_rule:
+                        updates["motivo"] = mot_rule
+                    if nota_rule:
+                        updates["nota"] = nota_rule
+                    if updates:
+                        extracted = extracted.model_copy(update=updates)
+                    self.storage.increment_learning_hit(int(learned_mot["id"]))
+                else:
+                    if not extracted.motivo and mot_rule:
+                        updates["motivo"] = mot_rule
+                    if not extracted.nota and nota_rule:
+                        updates["nota"] = nota_rule
+                    if updates:
+                        extracted = extracted.model_copy(update=updates)
+                        self.storage.increment_learning_hit(int(learned_mot["id"]))
+                    elif (extracted.motivo or "").strip().upper() == mot_rule.upper() and (
+                        (extracted.nota or "").strip().lower() == nota_rule.lower() or not nota_rule
+                    ):
+                        self.storage.increment_learning_hit(int(learned_mot["id"]))
 
         validation = validate_ticket_for_annulment(
             extracted,
@@ -514,6 +533,10 @@ class AnnulmentProcessor:
                 codigo_obj = str(learned_pdv.get("valor_objetivo") or "").strip()
                 if codigo_obj:
                     matched_pv = self.puntos_venta.get_by_codigo(codigo_obj, zona=zona) or self.puntos_venta.get_by_codigo(codigo_obj)
+        elif pv_raw or texto_mensaje:
+            learned_pdv = self.storage.find_pdv_alias(pv_raw or texto_mensaje, zona, record_hit=False)
+            if learned_pdv and str(learned_pdv.get("valor_objetivo") or "").strip() == matched_pv.codigo_pdv:
+                self.storage.increment_learning_hit(int(learned_pdv["id"]))
         obs_final = format_observacion(validation.observaciones, pv_raw, matched_pv)
 
         try:

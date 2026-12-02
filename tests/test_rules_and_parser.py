@@ -1614,22 +1614,146 @@ class LearningMemoryTests(unittest.TestCase):
                 persist=True,
             )
             self.assertEqual(outcome.estado, "ANULADO")
+            self.assertEqual(outcome.motivo, "NO IMPRESO")
+            self.assertEqual(outcome.nota, "No imprimio la serie")
 
             # Auto-aprendio el alias de PDV distinto al nombre oficial ("CARBONERO NUEVO")
-            alias = storage.find_pdv_alias("Tienda Don Pedro Carbonero", "39628")
+            alias = storage.find_pdv_alias("Tienda Don Pedro Carbonero", "39628", record_hit=False)
             self.assertIsNotNone(alias)
             self.assertEqual(alias["valor_objetivo"], "44027")
             self.assertEqual(alias["origen"], "auto")
 
             # La regla manual de motivo no fue sobrescrita por el auto-aprendizaje
-            mot = storage.find_motivo_pattern("se trabaron los engranajes", "39628")
+            mot = storage.find_motivo_pattern("se trabaron los engranajes", "39628", record_hit=False)
             self.assertIsNotNone(mot)
             self.assertEqual(mot["origen"], "manual")
             self.assertEqual(mot["motivo"], "NO IMPRESO")
+            self.assertGreaterEqual(int(mot["hits"]), 1)
 
             ctx = storage.build_gemini_learning_context("39628")
             self.assertIn("TIENDA DON PEDRO CARBONERO", ctx)
             self.assertIn("SE TRABARON LOS ENGRANAJES", ctx)
+
+    def test_learning_hits_counted_for_manual_motivo_pdv_reuse_and_instructions(self) -> None:
+        csv_path = Path(__file__).resolve().parent.parent / "catalogos" / "puntos_venta.csv"
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            settings = _load_isolated_settings(tmp_path)
+            object.__setattr__(settings, "puntos_venta_path", csv_path)
+            object.__setattr__(settings, "dry_run", False)
+
+            storage = AuditStorage(tmp_path / "hits.db")
+            storage.upsert_learning(
+                tipo="instruccion",
+                origen="manual",
+                zona="39628",
+                patron="Regla corte",
+                valor_objetivo="Unificar tiquete partido en dos pedazos",
+            )
+            storage.upsert_learning(
+                tipo="motivo_patron",
+                origen="auto",
+                zona="39628",
+                patron="PAPEL BLANCO LISO",
+                valor_objetivo="EN BLANCO|Formulario impreso en papel blanco",
+            )
+
+            # build_gemini_learning_context solo suma hits en instrucciones cuando record_instruction_hits=True
+            ctx_preview = storage.build_gemini_learning_context("39628")
+            self.assertIn("Regla corte", ctx_preview)
+            self.assertEqual(storage.get_learning_summary()["total_hits"], 0)
+
+            client = MagicMock()
+            client.buscar_formulario.return_value = LookupResult(
+                found=True,
+                can_annul=True,
+                zona="39628",
+                serie="G1S",
+                numero="0004957196",
+                serie_completa="G1S0004957196",
+                fecha_sorteo="31/12/2099",
+                hora_final="23:00:00",
+                valor=5000.0,
+                documento="1002987941",
+                modal_fields={"es_exento_minimo": "0", "ubcneg_trtrio_codigo": "44027"},
+            )
+            client.registrar_anulacion.return_value = (True, "28001", {"mock": "1"}, "OK")
+            proc = AnnulmentProcessor(settings=settings, client=client, storage=storage)
+
+            foto = tmp_path / "ticket.jpg"
+            Image.new("RGB", (20, 20), color="white").save(foto)
+
+            batch_1 = ExtractedBatch(
+                es_anulacion=True,
+                explicacion="Papel blanco",
+                formularios=[
+                    ExtractedTicket(
+                        es_anulacion=True,
+                        tiene_marca_anulado=True,
+                        serie="G1S",
+                        numero="0004957196",
+                        motivo="EN BLANCO",
+                        nota="Formulario impreso en papel blanco",
+                        observaciones="PAPEL BLANCO",
+                        valor_foto=5000,
+                        cedula_foto="1002987941",
+                        punto_venta_foto="Don Pedro Carbonero",
+                        confianza=0.95,
+                    )
+                ],
+                motor="gemini:test",
+            )
+            with patch("src.business.processor.extract_tickets_batch", return_value=batch_1):
+                outcomes1, _ = proc.process_message(
+                    zona="39628",
+                    grupo="ANULADOS SERVIRED",
+                    remitente="Ana",
+                    texto_mensaje="anular papel blanco liso",
+                    foto_path=foto,
+                    wa_message_id="hits-msg-1",
+                )
+            self.assertEqual(outcomes1[0].estado, "ANULADO")
+            # 1 hit de instruccion (inyectada al prompt) + 1 hit de motivo_patron confirmado + 0 de pdv_alias (recien creado)
+            self.assertEqual(storage.get_learning_summary()["total_hits"], 2)
+            pdv_rule = storage.find_pdv_alias("Don Pedro Carbonero", "39628", record_hit=False)
+            self.assertIsNotNone(pdv_rule)
+            self.assertEqual(int(pdv_rule["hits"]), 0)
+
+            # Segundo mensaje reutilizando el alias de PDV con otro formulario aunque Oracle entregue ubcneg_trtrio_codigo
+            client.buscar_formulario.return_value = LookupResult(
+                found=True,
+                can_annul=True,
+                zona="39628",
+                serie="G1S",
+                numero="0004957197",
+                serie_completa="G1S0004957197",
+                fecha_sorteo="31/12/2099",
+                hora_final="23:00:00",
+                valor=5000.0,
+                documento="1002987941",
+                modal_fields={"es_exento_minimo": "0", "ubcneg_trtrio_codigo": "44027"},
+            )
+            batch_2 = ExtractedBatch(
+                es_anulacion=True,
+                explicacion="Papel blanco 2",
+                formularios=[
+                    batch_1.formularios[0].model_copy(update={"numero": "0004957197"})
+                ],
+                motor="gemini:test",
+            )
+            with patch("src.business.processor.extract_tickets_batch", return_value=batch_2):
+                outcomes2, _ = proc.process_message(
+                    zona="39628",
+                    grupo="ANULADOS SERVIRED",
+                    remitente="Ana",
+                    texto_mensaje="anular papel blanco liso",
+                    foto_path=foto,
+                    wa_message_id="hits-msg-2",
+                )
+            self.assertEqual(outcomes2[0].estado, "ANULADO")
+            pdv_rule_after = storage.find_pdv_alias("Don Pedro Carbonero", "39628", record_hit=False)
+            self.assertEqual(int(pdv_rule_after["hits"]), 1)
+            self.assertEqual(storage.get_learning_summary()["total_hits"], 5)
 
     def test_ignore_pattern_with_annulment_safety_guard(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

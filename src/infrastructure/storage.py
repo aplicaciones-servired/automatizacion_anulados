@@ -842,19 +842,21 @@ class AuditStorage:
             ).fetchall()
             return [dict(r) for r in rows]
 
-    def find_pdv_alias(self, raw_text: str, zona: str) -> dict[str, Any] | None:
+    def find_pdv_alias(self, raw_text: str, zona: str, *, record_hit: bool = True) -> dict[str, Any] | None:
         norm_text = _norm_learning_pattern(raw_text)
         if len(norm_text) < 2:
             return None
         candidates = self._active_rules_for("pdv_alias", zona)
         for item in candidates:
             if item["patron"] == norm_text:
-                self.increment_learning_hit(int(item["id"]))
+                if record_hit:
+                    self.increment_learning_hit(int(item["id"]))
                 return item
         for item in candidates:
             pat = str(item["patron"])
             if len(pat) >= 4 and pat in norm_text:
-                self.increment_learning_hit(int(item["id"]))
+                if record_hit:
+                    self.increment_learning_hit(int(item["id"]))
                 return item
         return None
 
@@ -871,7 +873,7 @@ class AuditStorage:
                 return item
         return None
 
-    def find_motivo_pattern(self, texto_mensaje: str, zona: str) -> dict[str, Any] | None:
+    def find_motivo_pattern(self, texto_mensaje: str, zona: str, *, record_hit: bool = True) -> dict[str, Any] | None:
         norm_text = _norm_learning_pattern(texto_mensaje)
         if not norm_text:
             return None
@@ -886,16 +888,23 @@ class AuditStorage:
             return None
         raw_val = str(matched["valor_objetivo"] or "")
         motivo, _, nota = raw_val.partition("|")
-        self.increment_learning_hit(int(matched["id"]))
+        if record_hit:
+            self.increment_learning_hit(int(matched["id"]))
         return {**matched, "motivo": motivo.strip(), "nota": nota.strip()}
 
-    def build_gemini_learning_context(self, zona: str, max_items: int = 18) -> str:
+    def build_gemini_learning_context(
+        self,
+        zona: str,
+        max_items: int = 18,
+        *,
+        record_instruction_hits: bool = False,
+    ) -> str:
         """Construye bloque breve de contexto con lo aprendido para enriquecer el prompt de Gemini."""
         zona_clean = (zona or "").strip()
         with closing(self._connect()) as conn:
             rows = conn.execute(
                 """
-                SELECT tipo, origen, patron, valor_objetivo, etiqueta
+                SELECT id, tipo, origen, patron, valor_objetivo, etiqueta
                 FROM aprendizaje
                 WHERE activo = 1 AND (zona = ? OR zona = '')
                 ORDER BY (origen = 'manual') DESC, (tipo = 'instruccion') DESC, hits DESC, id DESC
@@ -908,6 +917,7 @@ class AuditStorage:
             return ""
 
         lines: list[str] = []
+        instruction_ids: list[int] = []
         for r in rows:
             tipo = str(r["tipo"])
             patron = str(r["patron"])
@@ -915,6 +925,7 @@ class AuditStorage:
             etiqueta = str(r["etiqueta"] or "").strip()
             if tipo == "instruccion":
                 lines.append(f"- Regla aprendida ({patron}): {val}")
+                instruction_ids.append(int(r["id"]))
             elif tipo == "motivo_patron":
                 motivo, _, nota = val.partition("|")
                 lines.append(f"- Si el mensaje/foto dice '{patron}' -> motivo='{motivo}', nota='{nota}'.")
@@ -923,6 +934,9 @@ class AuditStorage:
                 lines.append(f"- El punto escrito como '{patron}' corresponde al punto oficial {label}.")
             elif tipo == "ignorar_patron":
                 lines.append(f"- Mensajes con '{patron}' (sin solicitud de anulacion) deben marcarse es_anulacion=false.")
+        if record_instruction_hits:
+            for rule_id in instruction_ids:
+                self.increment_learning_hit(rule_id)
         return "\n".join(lines)
 
     def get_setting(self, key: str, default: str = "") -> str:
