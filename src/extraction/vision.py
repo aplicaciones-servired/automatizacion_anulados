@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 
 import requests
-from PIL import Image, ImageEnhance, ImageOps
+from PIL import Image, ImageChops, ImageEnhance, ImageOps
 
 from src.core.models import ExtractedBatch, ExtractedTicket, VALID_MOTIVOS, VALID_NOTAS, VALID_SERIES, normalize_numero
 
@@ -280,6 +280,35 @@ def prepare_mark_check_jpeg_bytes(image_path: Path, max_side: int = 2048) -> byt
         buf = io.BytesIO()
         img.save(buf, format="JPEG", quality=92)
         return buf.getvalue()
+
+
+def _encode_jpeg_bytes(img: Image.Image, max_side: int = 1400, quality: int = 90) -> bytes:
+    copy = img.copy()
+    copy.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
+    buf = io.BytesIO()
+    copy.save(buf, format="JPEG", quality=quality)
+    return buf.getvalue()
+
+
+def prepare_mark_check_views_jpeg_bytes(image_path: Path, max_side: int = 1400) -> list[bytes]:
+    """Genera 3 vistas (normal, rotada 50° y filtro tinta azul rotada 50°) para detectar marcas diagonales/cursivas."""
+    with Image.open(image_path) as raw_img:
+        base = ImageOps.exif_transpose(raw_img).convert("RGB")
+
+        normal = ImageEnhance.Sharpness(ImageOps.autocontrast(base, cutoff=1)).enhance(1.5)
+        rot50 = ImageEnhance.Sharpness(
+            ImageOps.autocontrast(base.rotate(-50, expand=True, fillcolor=(255, 255, 255)), cutoff=1)
+        ).enhance(1.5)
+
+        r, _g, b = base.split()
+        blue_diff = ImageChops.subtract(b, r).point(lambda v: max(0, 255 - max(0, v - 8) * 8))
+        blue_rot50 = blue_diff.convert("RGB").rotate(-50, expand=True, fillcolor=(255, 255, 255))
+
+        return [
+            _encode_jpeg_bytes(normal, max_side=max_side),
+            _encode_jpeg_bytes(rot50, max_side=max_side),
+            _encode_jpeg_bytes(blue_rot50, max_side=max_side),
+        ]
 
 
 def prepare_watermark_check_jpeg_bytes(image_path: Path, max_side: int = 1280) -> bytes:
@@ -621,7 +650,12 @@ _ANULADO_MARK_CHECK_SCHEMA = {
     "required": ["manuscritos_visibles", "texto_marca_anulado", "tiene_marca_anulado"],
 }
 
-_ANULADO_MARK_CHECK_PROMPT = """Inspecciona EXCLUSIVAMENTE la imagen adjunta buscando si sobre el formulario o papel fisico aparece escrita a mano (de cualquier forma: sola o dentro de una frase como "Anular porque no imprimio" o "Para anular", en letra imprenta o CURSIVA, trazo fino o grueso, horizontal, vertical o diagonal, incluso escrita DIRECTAMENTE ENCIMA del texto impreso como F.V, F.S, Frm, ID.TRA, TER, loteria o columnas de apuestas) o sellada la palabra ANULADO, ANULADA, ANULADOS, ANULAR o ANULACION.
+_ANULADO_MARK_CHECK_PROMPT = """Se muestran 3 vistas del MISMO formulario para detectar palabras escritas a mano:
+- Imagen 1: vista normal con contraste realzado.
+- Imagen 2: vista rotada 50 grados para enderezar palabras escritas en diagonal.
+- Imagen 3: filtro de tinta azul rotada 50 grados que borra la impresion negra y naranja y deja unicamente los trazos de lapicero azul.
+
+Inspecciona EXCLUSIVAMENTE estas 3 vistas buscando si sobre el formulario o papel fisico aparece escrita a mano (de cualquier forma: sola o dentro de una frase como "Anular porque no imprimio" o "Para anular", en letra imprenta o CURSIVA, trazo fino o grueso, horizontal, vertical o diagonal, incluso escrita DIRECTAMENTE ENCIMA del texto impreso como F.V, F.S, Frm, ID.TRA, TER, loteria o columnas de apuestas) o sellada la palabra ANULADO, ANULADA, ANULADOS, ANULAR o ANULACION.
 
 Revisa con especial atencion toda el area del papel (parte superior, parte media, parte inferior y copias repetidas), porque muchas veces escriben "Anulado" en cursiva rapida atravesando lineas impresas con tinta azul o negra.
 Primero transcribe en `manuscritos_visibles` todos los textos manuscritos o rayones con letras que observes sobre la colilla, luego llena `texto_marca_anulado` con la palabra encontrada (o "" si realmente no hay ninguna) y responde `tiene_marca_anulado`."""
@@ -650,8 +684,7 @@ def _verify_anulado_mark_with_gemini(
     if not candidates:
         return (False, "")
 
-    jpeg_bytes = prepare_mark_check_jpeg_bytes(image_path)
-    b64_img = base64.b64encode(jpeg_bytes).decode("ascii")
+    b64_views = [base64.b64encode(v).decode("ascii") for v in prepare_mark_check_views_jpeg_bytes(image_path)]
     headers = {
         "x-goog-api-key": api_key,
         "Content-Type": "application/json",
@@ -664,7 +697,7 @@ def _verify_anulado_mark_with_gemini(
             "store": False,
             "input": [
                 {"type": "text", "text": _ANULADO_MARK_CHECK_PROMPT},
-                {"type": "image", "data": b64_img, "mime_type": "image/jpeg"},
+                *({"type": "image", "data": b64_img, "mime_type": "image/jpeg"} for b64_img in b64_views),
             ],
             "response_format": {
                 "type": "text",
