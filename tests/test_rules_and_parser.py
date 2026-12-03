@@ -2303,6 +2303,84 @@ class QuincenazoDomingueroAndSerie100200Tests(unittest.TestCase):
         self.assertEqual(handwritten.formularios[0].motivo, "NO IMPRESO")
         self.assertEqual(handwritten.formularios[0].nota, "No imprimio la serie")
 
+    def test_plain_white_paper_without_gane_watermark_classified_as_en_blanco(self) -> None:
+        from src.extraction.vision import _normalize_batch
+
+        # Caso 1: tiquete impreso en papel blanco sin marca de agua Gane -> EN BLANCO
+        white_paper = _normalize_batch(
+            {
+                "es_anulacion": True,
+                "explicacion": "Tiquete impreso en papel blanco liso",
+                "formularios": [
+                    {
+                        "serie": "G1M",
+                        "numero": "0005279002",
+                        "serie_impresa_en_tiquete": True,
+                        "tiene_marca_agua_gane": False,
+                        "motivo": "MAL IMPRESO",
+                        "nota": "Informacion incompleta",
+                        "observaciones": "ANULADO",
+                        "valor_foto": 8400,
+                        "tiene_marca_anulado": True,
+                        "confianza": 0.94,
+                    }
+                ],
+            },
+            motor="gemini:test",
+        )
+        self.assertEqual(white_paper.formularios[0].motivo, "EN BLANCO")
+        self.assertEqual(white_paper.formularios[0].nota, "Formulario impreso en papel blanco")
+
+        # Caso 2: tiquete en papel oficial con marca de agua -> respeta motivo original
+        official_paper = _normalize_batch(
+            {
+                "es_anulacion": True,
+                "explicacion": "Tiquete en papel oficial Gane",
+                "formularios": [
+                    {
+                        "serie": "G1M",
+                        "numero": "0004925791",
+                        "serie_impresa_en_tiquete": True,
+                        "tiene_marca_agua_gane": True,
+                        "motivo": "BIEN IMPRESO",
+                        "nota": "Error en el valor del formulario",
+                        "observaciones": "ERROR DE PRECIO",
+                        "valor_foto": 20000,
+                        "tiene_marca_anulado": True,
+                        "confianza": 0.96,
+                    }
+                ],
+            },
+            motor="gemini:test",
+        )
+        self.assertEqual(official_paper.formularios[0].motivo, "BIEN IMPRESO")
+        self.assertEqual(official_paper.formularios[0].nota, "Error en el valor del formulario")
+
+        # Caso 3: nota manuscrita real sin impresión en papel blanco -> NO IMPRESO
+        handwritten_white = _normalize_batch(
+            {
+                "es_anulacion": True,
+                "explicacion": "Nota manuscrita en papel blanco porque no imprimio",
+                "formularios": [
+                    {
+                        "serie": "G1S",
+                        "numero": "0005046515",
+                        "serie_impresa_en_tiquete": False,
+                        "tiene_marca_agua_gane": False,
+                        "motivo": "NO IMPRESO",
+                        "nota": "No imprimio la serie",
+                        "observaciones": "NO IMPRIMIO",
+                        "valor_foto": 5000,
+                        "tiene_marca_anulado": True,
+                        "confianza": 0.95,
+                    }
+                ],
+            },
+            motor="gemini:test",
+        )
+        self.assertEqual(handwritten_white.formularios[0].motivo, "NO IMPRESO")
+        self.assertEqual(handwritten_white.formularios[0].nota, "No imprimio la serie")
+
     def test_normalize_batch_merges_torn_ticket_halves_and_preserves_anulado_mark(self) -> None:
         from src.extraction.vision import _normalize_batch
 

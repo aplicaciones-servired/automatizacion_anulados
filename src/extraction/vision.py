@@ -83,6 +83,15 @@ _ITEM_SCHEMA = {
                 "(por ejemplo nota totalmente manuscrita en papel en blanco)."
             ),
         },
+        "tiene_marca_agua_gane": {
+            "type": "boolean",
+            "description": (
+                "Observa la segunda imagen con saturacion realzada: true si el fondo del papel detras de los numeros "
+                "tiene logos diagonales repetidos de color naranja/amarillo que dicen 'Gane' o la franja vertical azul "
+                "'Compre Ya Loteria del Valle' en el borde derecho. false si el fondo del papel es blanco liso y uniforme "
+                "sin los logos 'Gane' ni franja azul (NUNCA supongas que existen si no se ven claramente)."
+            ),
+        },
         "motivo": {
             "type": "string",
             "description": "Exactamente uno de: EN BLANCO, BIEN IMPRESO, MAL IMPRESO, NO IMPRESO, PROMOCIONAL.",
@@ -155,6 +164,7 @@ _ITEM_SCHEMA = {
         "serie",
         "numero",
         "serie_impresa_en_tiquete",
+        "tiene_marca_agua_gane",
         "motivo",
         "nota",
         "observaciones",
@@ -193,7 +203,11 @@ _EXTRACTION_SCHEMA = {
 
 _GEMINI_PROMPT = """Eres un asistente experto en analizar fotos de colillas/formularios de chance y loteria de Servired / Multired (Gane) y mensajes de WhatsApp para anularlos en Control de Anulados.
 
-Analiza cuidadosamente la imagen adjunta y el texto del mensaje enviado en el grupo.
+Se adjuntan DOS imagenes del mismo documento:
+- Imagen 1: la foto original (para leer textos impresos, manuscritos, numeros y valores).
+- Imagen 2: una version con saturacion de color aumentada especificamente para revelar si el fondo del papel tiene marcas de agua oficiales de Gane (logos diagonales naranja/amarillo que dicen "Gane" y/o franja vertical azul "Compre Ya Loteria del Valle" en el borde derecho) o si es papel blanco liso sin marcas de agua.
+
+Analiza cuidadosamente ambas imagenes y el texto del mensaje enviado en el grupo.
 
 Reglas de lectura de la foto:
 0. Primero determina `es_anulacion`:
@@ -206,13 +220,13 @@ Reglas de lectura de la foto:
    - **MULTIPLES FORMULARIOS EN UNA FOTO**: Si en la misma foto hay varios formularios independientes (por ejemplo 2, 4, 6 o mas colillas completas acomodadas en cuadricula o fila, como lotes de Quincenazos o Domingueros, incluso con "ANULADO" rayado encima), devuelve **un objeto en `formularios` por cada colilla visible**, leyendo el `Id:100...` / `Id:200...` / `ID:` de cada una, su `valor_foto` individual (ej. `Tot$4000`/`QZO 4000` -> `4000`, `Tot$2000`/`4DM 2000` -> `2000`, `valor 2400` -> `2400`, `5.000 c/u` -> `5000`), `cedula_foto`, `motivo`, `nota` y `observaciones`. Si en algun tiquete particular el rayado tapa un digito del `Id:` o el precio, pon `confianza` menor a 0.50 SOLO en ese tiquete y lee con normalidad los demas tiquetes nítidos.
    - **UN SOLO FORMULARIO CORTADO O PARTIDO EN DOS PEDAZOS**: Cuando se acaba el rollo o el tiquete se rompe/corta en dos mitades puestas una debajo o al lado de la otra (por ejemplo, la parte superior con `V:`, `ID: G1S/G1M/100/200`, `F.V:`, `ID.TRA:` y la parte inferior con `Frm: MYS...`, `TER:`, las apuestas, `Total$...`, sin un segundo `ID:` de serie propio), **NO son dos formularios sino UNO SOLO**. Devuelve un único objeto en `formularios` combinando los datos de ambas mitades (la serie/número de la parte superior junto con el valor, lotería y la marca `ANULADO`/`ANULAR` que aparezca en cualquiera de las dos partes o cruzando el corte). Solo devuelve 2 o más elementos cuando existan 2 o más colillas independientes con su propio encabezado o nota manuscrita independiente.
 2. Lee con total precision el **precio/valor TOTAL** (`Total$8,000` -> `8000`, `TOTAL $9,000` -> `9000`, `Tot$4000` / `QZO 4000` -> `4000`, `Tot$2000` / `4DM 2000` -> `2000`, `valor 2400` -> `2400`, `Total$1,680` -> `1680`, `valor: $ 2380` -> `2380`, `Valor: 5.000 c/u` -> `5000`) y la cedula (`V:700534187`, `V:1002987941`, `V:1032386540`, `1.059.238.467`, `CC 1243138673`, etc.), ya que el sistema validara que serie y precio coincidan exactamente antes de anular. **CRITICO sobre `Total$`**: usa siempre la cifra de `Total$` / `TOTAL $` (confirmando `Sub$ + Iva$ = Total$`), incluso cuando este encerrada en un circulo o subrayada con lapicero; **NUNCA** sumes solo las filas de `Valor` de los juegos (`500+500+500+500=2000`) ignorando que el formulario juega en varias loterias (por ejemplo `VALLE-MANIZ-CHNOC-CAFNO`, donde 4 loterias × $2.000 = `Total$8,000`).
-3. Clasifica `motivo` y `nota` combinando la foto y el texto del mensaje:
-   - Primero evalúa `serie_impresa_en_tiquete`:
+3. Clasifica `motivo` y `nota` combinando la foto (incluyendo anotaciones manuscritas **horizontales o verticales en los bordes**, como `"Imprimio en blanco"`) y el texto del mensaje:
+   - Primero evalúa `serie_impresa_en_tiquete` y `tiene_marca_agua_gane`:
      - Si el formulario **NO** imprimió la serie (`serie_impresa_en_tiquete = false`, por ejemplo nota escrita completamente a mano en papel en blanco con `Id:` escrito a mano porque la máquina no imprimió):
-       motivo = `NO IMPRESO`, nota = `No imprimio la serie` (NO uses `EN BLANCO` cuando dice `No imprimio`).
-     - **CRITICO — si `serie_impresa_en_tiquete = true`** (en la colilla SÍ aparece impreso por la máquina `ID:` / `Id:` / `SER:` con `G1S`, `G1M`, `100` o `200`, aunque después salga cortado, sin total, sin juego o aplastado): **NUNCA** uses `NO IMPRESO` ni `No imprimio la serie`, aunque la asesora escriba a mano `"No imprimio"`, `"No imprimio la loteria"` o `"No imprimio el total"`. Clasifícalo como `MAL IMPRESO` con causal `Informacion incompleta` (o `Informacion remontada` si las líneas impresas están montadas/aplastadas entre sí, o `Impresion incompleta (termino de rollo)` si indican fin de rollo).
-   - Si el tiquete esta impreso sobre **papel blanco liso** (sin el fondo/marca de agua oficial de Gane) o mencionan `error rollo`, `error de rollo`, `rollo equivocado`, `rollo blanco`, `papel blanco`, `papeleria blanca` (sin ser caso `No imprimio`):
-     motivo = `EN BLANCO`, nota = `Formulario impreso en papel blanco` (NO uses `MAL IMPRESO` cuando imprimio completo en rollo de papel blanco).
+       motivo = `NO IMPRESO`, nota = `No imprimio la serie` (NO uses `EN BLANCO` cuando es una nota manuscrita sin impresión de la máquina).
+     - **CRITICO — papel blanco liso (`EN BLANCO`)**: Si `serie_impresa_en_tiquete = true` (la máquina SÍ imprimió el tiquete) y en la **Imagen 2 (saturación aumentada)** el fondo del papel NO tiene los logos diagonales repetidos naranja/amarillo `"Gane"` ni la franja azul `"Loteria del Valle"` (`tiene_marca_agua_gane = false`), O si mencionan/escribieron a mano (incluso vertical en un margen) `imprimio en blanco`, `error rollo`, `error de rollo`, `rollo equivocado`, `rollo blanco`, `papel blanco`, `papeleria blanca` (sin ser Quincenazo/Dominguero):
+       pon `tiene_marca_agua_gane = false`, **`motivo = EN BLANCO`** y **`nota = Formulario impreso en papel blanco`** (NO uses `MAL IMPRESO` ni `BIEN IMPRESO` cuando imprimió en papel blanco sin marca de agua).
+     - **CRITICO — si `serie_impresa_en_tiquete = true` y SÍ tiene marca de agua oficial (`tiene_marca_agua_gane = true`)**: **NUNCA** uses `NO IMPRESO` ni `No imprimio la serie`, aunque la asesora escriba a mano `"No imprimio"`, `"No imprimio la loteria"` o `"No imprimio el total"`. Clasifícalo como `MAL IMPRESO` con causal `Informacion incompleta` (o `Informacion remontada` si las líneas impresas están montadas/aplastadas entre sí, o `Impresion incompleta (termino de rollo)` si indican fin de rollo).
    - Si mencionan que se **acabo** o **termino** el rollo (`termino rollo`, `acabo el rollo`, papel cortado/incompleto al imprimir):
      motivo = `MAL IMPRESO`, nota = `Impresion incompleta (termino de rollo)`.
    - Si la impresion esta corrida/montada/superpuesta encima de otro texto:
@@ -265,6 +279,21 @@ def prepare_mark_check_jpeg_bytes(image_path: Path, max_side: int = 2048) -> byt
         img = ImageEnhance.Sharpness(img).enhance(1.5)
         buf = io.BytesIO()
         img.save(buf, format="JPEG", quality=92)
+        return buf.getvalue()
+
+
+def prepare_watermark_check_jpeg_bytes(image_path: Path, max_side: int = 1280) -> bytes:
+    """Genera variante con saturación de color realzada para revelar marcas de agua Gane vs papel blanco liso."""
+    with Image.open(image_path) as img:
+        img = ImageOps.exif_transpose(img).convert("RGB")
+        w, h = img.size
+        if max(w, h) > max_side:
+            scale = max_side / float(max(w, h))
+            img = img.resize((int(w * scale), int(h * scale)), Image.Resampling.LANCZOS)
+        img = ImageEnhance.Color(img).enhance(3.5)
+        img = ImageEnhance.Contrast(img).enhance(1.25)
+        buf = io.BytesIO()
+        img.save(buf, format="JPEG", quality=88)
         return buf.getvalue()
 
 
@@ -330,6 +359,25 @@ def _normalize_item(raw: dict, *, es_anulacion: bool, explicacion: str, motor: s
             nota = "Informacion remontada"
         else:
             nota = "Informacion incompleta"
+
+    raw_has_wm = raw.get("tiene_marca_agua_gane")
+    tiene_marca_agua_gane = raw_has_wm if isinstance(raw_has_wm, bool) else None
+    if serie_impresa and motivo != "PROMOCIONAL":
+        white_context = f"{obs} {explicacion}".lower()
+        explicit_white_text = any(
+            k in white_context
+            for k in (
+                "imprimio en blanco",
+                "imprimió en blanco",
+                "papel blanco",
+                "rollo blanco",
+                "papeleria blanca",
+                "papelería blanca",
+            )
+        )
+        if tiene_marca_agua_gane is False or explicit_white_text:
+            motivo = "EN BLANCO"
+            nota = "Formulario impreso en papel blanco"
 
     return ExtractedTicket(
         es_anulacion=es_anulacion,
@@ -675,6 +723,8 @@ def extract_batch_with_gemini(
     """Usa Gemini API (capa gratuita) vía REST Interactions API con reintentos y modelos de respaldo."""
     jpeg_bytes = prepare_image_jpeg_bytes(image_path)
     b64_img = base64.b64encode(jpeg_bytes).decode("ascii")
+    watermark_bytes = prepare_watermark_check_jpeg_bytes(image_path)
+    b64_watermark = base64.b64encode(watermark_bytes).decode("ascii")
 
     prompt = f"{_GEMINI_PROMPT}\n\nTexto del mensaje en WhatsApp:\n{message_text.strip() or '(sin texto adicional)'}"
     if learning_context and learning_context.strip():
@@ -693,6 +743,7 @@ def extract_batch_with_gemini(
             "input": [
                 {"type": "text", "text": prompt},
                 {"type": "image", "data": b64_img, "mime_type": "image/jpeg"},
+                {"type": "image", "data": b64_watermark, "mime_type": "image/jpeg"},
             ],
             "response_format": {
                 "type": "text",
