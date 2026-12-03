@@ -2228,6 +2228,81 @@ class QuincenazoDomingueroAndSerie100200Tests(unittest.TestCase):
         self.assertIn("Sub$", _GEMINI_PROMPT)
         self.assertIn("Total$", _GEMINI_PROMPT)
 
+    def test_printed_series_never_classified_as_no_impreso(self) -> None:
+        from src.extraction.vision import _normalize_batch
+
+        # Caso 1: tiquete con serie impresa por la máquina aunque diga a mano "No imprimio"
+        printed = _normalize_batch(
+            {
+                "es_anulacion": True,
+                "explicacion": "Tiquete movil con Id:2000216671532 impreso e impresion incompleta",
+                "formularios": [
+                    {
+                        "serie": "200",
+                        "numero": "0216671532",
+                        "serie_impresa_en_tiquete": True,
+                        "motivo": "NO IMPRESO",
+                        "nota": "No imprimio la serie",
+                        "observaciones": "NO IMPRIMIO",
+                        "valor_foto": 15000,
+                        "tiene_marca_anulado": True,
+                        "confianza": 0.95,
+                    }
+                ],
+            },
+            motor="gemini:test",
+        )
+        self.assertEqual(printed.formularios[0].motivo, "MAL IMPRESO")
+        self.assertEqual(printed.formularios[0].nota, "Informacion incompleta")
+
+        # Caso 2: serie impresa con líneas remontadas/aplastadas
+        printed_rem = _normalize_batch(
+            {
+                "es_anulacion": True,
+                "explicacion": "Lineas remontadas y aplastadas en la colilla",
+                "formularios": [
+                    {
+                        "serie": "200",
+                        "numero": "0216671532",
+                        "serie_impresa_en_tiquete": True,
+                        "motivo": "NO IMPRESO",
+                        "nota": "No imprimio la serie",
+                        "observaciones": "NO IMPRIMIO",
+                        "valor_foto": 15000,
+                        "tiene_marca_anulado": True,
+                        "confianza": 0.95,
+                    }
+                ],
+            },
+            motor="gemini:test",
+        )
+        self.assertEqual(printed_rem.formularios[0].motivo, "MAL IMPRESO")
+        self.assertEqual(printed_rem.formularios[0].nota, "Informacion remontada")
+
+        # Caso 3: nota manuscrita real en papel en blanco (serie NO impresa) mantiene NO IMPRESO
+        handwritten = _normalize_batch(
+            {
+                "es_anulacion": True,
+                "explicacion": "Nota escrita a mano en papel en blanco sin impresion",
+                "formularios": [
+                    {
+                        "serie": "G1S",
+                        "numero": "0005046515",
+                        "serie_impresa_en_tiquete": False,
+                        "motivo": "NO IMPRESO",
+                        "nota": "No imprimio la serie",
+                        "observaciones": "NO IMPRIMIO",
+                        "valor_foto": 5000,
+                        "tiene_marca_anulado": True,
+                        "confianza": 0.95,
+                    }
+                ],
+            },
+            motor="gemini:test",
+        )
+        self.assertEqual(handwritten.formularios[0].motivo, "NO IMPRESO")
+        self.assertEqual(handwritten.formularios[0].nota, "No imprimio la serie")
+
     def test_normalize_batch_merges_torn_ticket_halves_and_preserves_anulado_mark(self) -> None:
         from src.extraction.vision import _normalize_batch
 

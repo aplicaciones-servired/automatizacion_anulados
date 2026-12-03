@@ -74,6 +74,15 @@ _ITEM_SCHEMA = {
             "type": "string",
             "description": "Numero de 10 digitos despues del prefijo de serie (completar con ceros a la izquierda si aplica).",
         },
+        "serie_impresa_en_tiquete": {
+            "type": "boolean",
+            "description": (
+                "true si la serie del formulario (ID:/Id:/SER: con G1S, G1M, 100 o 200) SI aparece impresa "
+                "termicamente por la maquina en la colilla (aunque el tiquete este incompleto, cortado, remontado "
+                "o tenga escrito a mano 'no imprimio'). false UNICAMENTE si la serie NO fue impresa por la maquina "
+                "(por ejemplo nota totalmente manuscrita en papel en blanco)."
+            ),
+        },
         "motivo": {
             "type": "string",
             "description": "Exactamente uno de: EN BLANCO, BIEN IMPRESO, MAL IMPRESO, NO IMPRESO, PROMOCIONAL.",
@@ -145,6 +154,7 @@ _ITEM_SCHEMA = {
     "required": [
         "serie",
         "numero",
+        "serie_impresa_en_tiquete",
         "motivo",
         "nota",
         "observaciones",
@@ -197,8 +207,10 @@ Reglas de lectura de la foto:
    - **UN SOLO FORMULARIO CORTADO O PARTIDO EN DOS PEDAZOS**: Cuando se acaba el rollo o el tiquete se rompe/corta en dos mitades puestas una debajo o al lado de la otra (por ejemplo, la parte superior con `V:`, `ID: G1S/G1M/100/200`, `F.V:`, `ID.TRA:` y la parte inferior con `Frm: MYS...`, `TER:`, las apuestas, `Total$...`, sin un segundo `ID:` de serie propio), **NO son dos formularios sino UNO SOLO**. Devuelve un único objeto en `formularios` combinando los datos de ambas mitades (la serie/número de la parte superior junto con el valor, lotería y la marca `ANULADO`/`ANULAR` que aparezca en cualquiera de las dos partes o cruzando el corte). Solo devuelve 2 o más elementos cuando existan 2 o más colillas independientes con su propio encabezado o nota manuscrita independiente.
 2. Lee con total precision el **precio/valor TOTAL** (`Total$8,000` -> `8000`, `TOTAL $9,000` -> `9000`, `Tot$4000` / `QZO 4000` -> `4000`, `Tot$2000` / `4DM 2000` -> `2000`, `valor 2400` -> `2400`, `Total$1,680` -> `1680`, `valor: $ 2380` -> `2380`, `Valor: 5.000 c/u` -> `5000`) y la cedula (`V:700534187`, `V:1002987941`, `V:1032386540`, `1.059.238.467`, `CC 1243138673`, etc.), ya que el sistema validara que serie y precio coincidan exactamente antes de anular. **CRITICO sobre `Total$`**: usa siempre la cifra de `Total$` / `TOTAL $` (confirmando `Sub$ + Iva$ = Total$`), incluso cuando este encerrada en un circulo o subrayada con lapicero; **NUNCA** sumes solo las filas de `Valor` de los juegos (`500+500+500+500=2000`) ignorando que el formulario juega en varias loterias (por ejemplo `VALLE-MANIZ-CHNOC-CAFNO`, donde 4 loterias × $2.000 = `Total$8,000`).
 3. Clasifica `motivo` y `nota` combinando la foto y el texto del mensaje:
-   - Si dice `No imprimio` (escrito a mano en papel en blanco con los datos escritos o por mensaje):
-     motivo = `NO IMPRESO`, nota = `No imprimio la serie` (NO uses `EN BLANCO` cuando dice `No imprimio`).
+   - Primero evalúa `serie_impresa_en_tiquete`:
+     - Si el formulario **NO** imprimió la serie (`serie_impresa_en_tiquete = false`, por ejemplo nota escrita completamente a mano en papel en blanco con `Id:` escrito a mano porque la máquina no imprimió):
+       motivo = `NO IMPRESO`, nota = `No imprimio la serie` (NO uses `EN BLANCO` cuando dice `No imprimio`).
+     - **CRITICO — si `serie_impresa_en_tiquete = true`** (en la colilla SÍ aparece impreso por la máquina `ID:` / `Id:` / `SER:` con `G1S`, `G1M`, `100` o `200`, aunque después salga cortado, sin total, sin juego o aplastado): **NUNCA** uses `NO IMPRESO` ni `No imprimio la serie`, aunque la asesora escriba a mano `"No imprimio"`, `"No imprimio la loteria"` o `"No imprimio el total"`. Clasifícalo como `MAL IMPRESO` con causal `Informacion incompleta` (o `Informacion remontada` si las líneas impresas están montadas/aplastadas entre sí, o `Impresion incompleta (termino de rollo)` si indican fin de rollo).
    - Si el tiquete esta impreso sobre **papel blanco liso** (sin el fondo/marca de agua oficial de Gane) o mencionan `error rollo`, `error de rollo`, `rollo equivocado`, `rollo blanco`, `papel blanco`, `papeleria blanca` (sin ser caso `No imprimio`):
      motivo = `EN BLANCO`, nota = `Formulario impreso en papel blanco` (NO uses `MAL IMPRESO` cuando imprimio completo en rollo de papel blanco).
    - Si mencionan que se **acabo** o **termino** el rollo (`termino rollo`, `acabo el rollo`, papel cortado/incompleto al imprimir):
@@ -307,6 +319,17 @@ def _normalize_item(raw: dict, *, es_anulacion: bool, explicacion: str, motor: s
     conf = max(0.0, min(1.0, conf))
     mark_text = str(raw.get("texto_marca_anulado") or "").strip()
     tiene_marca_anulado = bool(raw.get("tiene_marca_anulado", False)) or _is_positive_anulado_mark_evidence(mark_text)
+
+    serie_impresa = bool(raw.get("serie_impresa_en_tiquete", False))
+    if serie_impresa and (motivo == "NO IMPRESO" or (nota or "").lower() == "no imprimio la serie"):
+        motivo = "MAL IMPRESO"
+        context_low = f"{obs} {explicacion}".lower()
+        if any(k in context_low for k in ("rollo", "termino de rollo", "acabo el rollo", "acabó el rollo")):
+            nota = "Impresion incompleta (termino de rollo)"
+        elif any(k in context_low for k in ("remont", "encima", "aplast")):
+            nota = "Informacion remontada"
+        else:
+            nota = "Informacion incompleta"
 
     return ExtractedTicket(
         es_anulacion=es_anulacion,
