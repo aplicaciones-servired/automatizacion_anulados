@@ -331,6 +331,13 @@ export class DashboardApp {
         void this.recordModal.open(viewBtn.dataset.id || "").catch((err) => {
           this.toast.show(err instanceof Error ? err.message : String(err), "err");
         });
+        return;
+      }
+      const editBtn = target?.closest(".edit-rec-btn") as HTMLElement | null;
+      if (editBtn) {
+        void this.recordModal.open(editBtn.dataset.id || "", { openEdit: true }).catch((err) => {
+          this.toast.show(err instanceof Error ? err.message : String(err), "err");
+        });
       }
     });
   }

@@ -141,6 +141,8 @@ class ProcessOutcome(BaseModel):
     nota: str = ""
     observaciones: str = ""
     valor: Optional[float] = None
+    fecha_sorteo: str = ""
+    hora_final: str = ""
     codigo_generado: Optional[str] = None
     detalle: str = ""
     reply_text: str = ""

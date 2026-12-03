@@ -22,6 +22,8 @@ import type {
   SaveAlertSettingsPayload,
   SaveBotSettingsPayload,
   StatsResponse,
+  UpdateRecordPayload,
+  UpdateRecordResponse,
   UpsertCatalogPayload,
 } from "../types/api.js";
 
@@ -135,6 +137,13 @@ export class ApiClient {
   resolveRecord(id: number | string, payload: ResolveRecordPayload): Promise<{ ok: boolean; record?: RecordItem | null }> {
     return this.request(`/api/records/${encodeURIComponent(String(id))}/resolve`, {
       method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  updateRecord(id: number | string, payload: UpdateRecordPayload): Promise<UpdateRecordResponse> {
+    return this.request(`/api/records/${encodeURIComponent(String(id))}`, {
+      method: "PUT",
       body: JSON.stringify(payload),
     });
   }

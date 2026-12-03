@@ -291,7 +291,7 @@ def _encode_jpeg_bytes(img: Image.Image, max_side: int = 1400, quality: int = 90
 
 
 def prepare_mark_check_views_jpeg_bytes(image_path: Path, max_side: int = 1400) -> list[bytes]:
-    """Genera 3 vistas (normal, rotada 50° y filtro tinta azul rotada 50°) para detectar marcas diagonales/cursivas."""
+    """Genera 4 vistas (normal, rotada 50°, filtro tinta azul rotada 50° y vertical 90°) para marcas difíciles."""
     with Image.open(image_path) as raw_img:
         base = ImageOps.exif_transpose(raw_img).convert("RGB")
 
@@ -304,10 +304,15 @@ def prepare_mark_check_views_jpeg_bytes(image_path: Path, max_side: int = 1400) 
         blue_diff = ImageChops.subtract(b, r).point(lambda v: max(0, 255 - max(0, v - 8) * 8))
         blue_rot50 = blue_diff.convert("RGB").rotate(-50, expand=True, fillcolor=(255, 255, 255))
 
+        rot90 = ImageEnhance.Sharpness(
+            ImageOps.autocontrast(base.rotate(-90, expand=True, fillcolor=(255, 255, 255)), cutoff=1)
+        ).enhance(1.5)
+
         return [
             _encode_jpeg_bytes(normal, max_side=max_side),
             _encode_jpeg_bytes(rot50, max_side=max_side),
             _encode_jpeg_bytes(blue_rot50, max_side=max_side),
+            _encode_jpeg_bytes(rot90, max_side=max_side),
         ]
 
 
@@ -650,12 +655,13 @@ _ANULADO_MARK_CHECK_SCHEMA = {
     "required": ["manuscritos_visibles", "texto_marca_anulado", "tiene_marca_anulado"],
 }
 
-_ANULADO_MARK_CHECK_PROMPT = """Se muestran 3 vistas del MISMO formulario para detectar palabras escritas a mano:
+_ANULADO_MARK_CHECK_PROMPT = """Se muestran 4 vistas del MISMO formulario para detectar palabras escritas a mano:
 - Imagen 1: vista normal con contraste realzado.
 - Imagen 2: vista rotada 50 grados para enderezar palabras escritas en diagonal.
 - Imagen 3: filtro de tinta azul rotada 50 grados que borra la impresion negra y naranja y deja unicamente los trazos de lapicero azul.
+- Imagen 4: vista rotada 90 grados para enderezar palabras escritas en vertical de abajo hacia arriba.
 
-Inspecciona EXCLUSIVAMENTE estas 3 vistas buscando si sobre el formulario o papel fisico aparece escrita a mano (de cualquier forma: sola o dentro de una frase como "Anular porque no imprimio" o "Para anular", en letra imprenta o CURSIVA, trazo fino o grueso, horizontal, vertical o diagonal, incluso escrita DIRECTAMENTE ENCIMA del texto impreso como F.V, F.S, Frm, ID.TRA, TER, loteria o columnas de apuestas) o sellada la palabra ANULADO, ANULADA, ANULADOS, ANULAR o ANULACION.
+Inspecciona EXCLUSIVAMENTE estas 4 vistas buscando si sobre el formulario o papel fisico aparece escrita a mano (de cualquier forma: sola o dentro de una frase como "Anular porque no imprimio" o "Para anular", en letra imprenta o CURSIVA, trazo fino o grueso, horizontal, vertical o diagonal, incluso escrita DIRECTAMENTE ENCIMA del texto impreso como F.V, F.S, Frm, ID.TRA, TER, loteria o columnas de apuestas) o sellada la palabra ANULADO, ANULADA, ANULADOS, ANULAR o ANULACION.
 
 Revisa con especial atencion toda el area del papel (parte superior, parte media, parte inferior y copias repetidas), porque muchas veces escriben "Anulado" en cursiva rapida atravesando lineas impresas con tinta azul o negra.
 Primero transcribe en `manuscritos_visibles` todos los textos manuscritos o rayones con letras que observes sobre la colilla, luego llena `texto_marca_anulado` con la palabra encontrada (o "" si realmente no hay ninguna) y responde `tiene_marca_anulado`."""
@@ -705,42 +711,51 @@ def _verify_anulado_mark_with_gemini(
                 "schema": _ANULADO_MARK_CHECK_SCHEMA,
             },
         }
-        try:
-            resp = requests.post(
-                "https://generativelanguage.googleapis.com/v1beta/interactions",
-                headers=headers,
-                json=payload,
-                timeout=20,
-            )
-        except requests.RequestException as exc:
-            logger.debug("Segunda verificación de marca en %s omitida por red: %s", candidate_model, exc)
-            continue
-
-        if resp.status_code == 200:
+        for attempt in range(2):
             try:
-                parsed = json.loads(_extract_interaction_text(resp.json()))
-            except Exception as exc:
-                logger.debug("Respuesta no JSON en segunda verificación (%s): %s", candidate_model, exc)
-                return (False, "")
-            if not isinstance(parsed, dict):
-                return (False, "")
-            mark_text = str(parsed.get("texto_marca_anulado") or "").strip()
-            handwritten = str(parsed.get("manuscritos_visibles") or "").strip()
-            found = bool(parsed.get("tiene_marca_anulado", False)) or _is_positive_anulado_mark_evidence(mark_text)
-            evidence = mark_text or handwritten
-            return (found, evidence)
+                resp = requests.post(
+                    "https://generativelanguage.googleapis.com/v1beta/interactions",
+                    headers=headers,
+                    json=payload,
+                    timeout=20,
+                )
+            except requests.RequestException as exc:
+                if attempt == 0:
+                    time.sleep(1.0)
+                    continue
+                logger.debug("Segunda verificación de marca en %s omitida por red: %s", candidate_model, exc)
+                break
 
-        if resp.status_code in (401, 403):
-            return (False, "")
-        if resp.status_code == 429:
-            cooldown = (
-                _DAILY_QUOTA_COOLDOWN_SECONDS
-                if _is_hard_quota_error(resp.status_code, resp.text)
-                else _RPM_QUOTA_COOLDOWN_SECONDS
-            )
-            _MODEL_COOLDOWN_UNTIL[candidate_model] = time.monotonic() + cooldown
-        elif resp.status_code >= 500:
-            _MODEL_COOLDOWN_UNTIL[candidate_model] = time.monotonic() + _RPM_QUOTA_COOLDOWN_SECONDS
+            if resp.status_code == 200:
+                try:
+                    parsed = json.loads(_extract_interaction_text(resp.json()))
+                except Exception as exc:
+                    logger.debug("Respuesta no JSON en segunda verificación (%s): %s", candidate_model, exc)
+                    return (False, "")
+                if not isinstance(parsed, dict):
+                    return (False, "")
+                mark_text = str(parsed.get("texto_marca_anulado") or "").strip()
+                handwritten = str(parsed.get("manuscritos_visibles") or "").strip()
+                found = bool(parsed.get("tiene_marca_anulado", False)) or _is_positive_anulado_mark_evidence(mark_text)
+                evidence = mark_text or handwritten
+                return (found, evidence)
+
+            if resp.status_code in (401, 403):
+                return (False, "")
+            if resp.status_code == 429:
+                cooldown = (
+                    _DAILY_QUOTA_COOLDOWN_SECONDS
+                    if _is_hard_quota_error(resp.status_code, resp.text)
+                    else _RPM_QUOTA_COOLDOWN_SECONDS
+                )
+                _MODEL_COOLDOWN_UNTIL[candidate_model] = time.monotonic() + cooldown
+                break
+            if resp.status_code in _TRANSIENT_STATUS_CODES and attempt == 0:
+                time.sleep(_retry_delay_seconds(resp, default=1.0, cap=2.5))
+                continue
+            if resp.status_code >= 500:
+                _MODEL_COOLDOWN_UNTIL[candidate_model] = time.monotonic() + _RPM_QUOTA_COOLDOWN_SECONDS
+            break
 
     return (False, "")
 

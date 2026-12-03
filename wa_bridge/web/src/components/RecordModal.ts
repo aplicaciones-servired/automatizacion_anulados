@@ -1,6 +1,7 @@
 import { ApiClient } from "../core/ApiClient.js";
 import { Formatters } from "../core/Formatters.js";
 import {
+  VALID_ESTADOS,
   VALID_MOTIVOS,
   VALID_NOTAS,
   VALID_SERIES,
@@ -57,23 +58,151 @@ export class RecordModal {
     });
   }
 
-  async open(id: number | string): Promise<void> {
+  async open(id: number | string, options?: { openEdit?: boolean }): Promise<void> {
     const rec: RecordItem = await this.api.getRecord(id);
     Formatters.byId<HTMLElement>("modal-title").textContent = `Solicitud #${rec.id} · ${rec.estado || ""}`;
 
     const photoUrl = rec.foto_name ? `/api/photo/${encodeURIComponent(rec.foto_name)}` : "";
+    const recSerie = String(rec.serie || "").trim().toUpperCase();
+    const recEstado = String(rec.estado || "").trim().toUpperCase();
+    const recMotivo = String(rec.motivo || "").trim().toUpperCase();
+    const recNota = String(rec.nota || "").trim();
+
     const serieOpts = VALID_SERIES.map(
       (s) =>
-        `<option value="${Formatters.escapeHtml(s)}" ${s === rec.serie ? "selected" : ""}>${Formatters.escapeHtml(s)}</option>`
+        `<option value="${Formatters.escapeHtml(s)}" ${s === recSerie ? "selected" : ""}>${Formatters.escapeHtml(s)}</option>`
     ).join("");
+    const editSeriesList =
+      recSerie && !VALID_SERIES.includes(recSerie) ? [recSerie, ...VALID_SERIES] : [...VALID_SERIES];
+    const editSerieOpts = [
+      `<option value="" ${!recSerie ? "selected" : ""}>—</option>`,
+      ...editSeriesList.map(
+        (s) =>
+          `<option value="${Formatters.escapeHtml(s)}" ${s === recSerie ? "selected" : ""}>${Formatters.escapeHtml(s)}</option>`
+      ),
+    ].join("");
+
+    const editEstadosList =
+      recEstado && !VALID_ESTADOS.includes(recEstado) ? [recEstado, ...VALID_ESTADOS] : [...VALID_ESTADOS];
+    const editEstadoOpts = editEstadosList
+      .map(
+        (st) =>
+          `<option value="${Formatters.escapeHtml(st)}" ${st === recEstado ? "selected" : ""}>${Formatters.escapeHtml(st)}</option>`
+      )
+      .join("");
+
     const motivoOpts = VALID_MOTIVOS.map(
       (m) =>
-        `<option value="${Formatters.escapeHtml(m)}" ${m === rec.motivo ? "selected" : ""}>${Formatters.escapeHtml(m)}</option>`
+        `<option value="${Formatters.escapeHtml(m)}" ${m === recMotivo ? "selected" : ""}>${Formatters.escapeHtml(m)}</option>`
     ).join("");
+    const editMotivoOpts = [
+      `<option value="" ${!recMotivo ? "selected" : ""}>— Sin motivo —</option>`,
+      motivoOpts,
+    ].join("");
+
     const notaOpts = VALID_NOTAS.map(
       (n) =>
-        `<option value="${Formatters.escapeHtml(n)}" ${n === rec.nota ? "selected" : ""}>${Formatters.escapeHtml(n)}</option>`
+        `<option value="${Formatters.escapeHtml(n)}" ${n === recNota ? "selected" : ""}>${Formatters.escapeHtml(n)}</option>`
     ).join("");
+    const editNotaOpts = [
+      `<option value="" ${!recNota ? "selected" : ""}>— Sin causal —</option>`,
+      notaOpts,
+    ].join("");
+
+    const canSyncDbInitial = recEstado === "ANULADO" && /^\d+$/.test(String(rec.codigo_generado || "").trim());
+
+    const editCardHtml = `
+      <div class="card" style="background: var(--surface-2); padding: 14px;">
+        <details id="modal-edit-details" ${options?.openEdit ? "open" : ""}>
+          <summary style="cursor: pointer; font-weight: 700; font-size: 13.5px; padding: 2px 0;">
+            Editar registro
+          </summary>
+          <div class="stack" style="gap: 10px; margin-top: 12px;">
+            <div class="grid-3" style="gap: 8px;">
+              <div>
+                <label class="field-label" for="modal-edit-zona">Empresa / Zona</label>
+                <select id="modal-edit-zona" class="select">
+                  <option value="39628" ${rec.zona === "39628" ? "selected" : ""}>SERVIRED (39628)</option>
+                  <option value="39627" ${rec.zona === "39627" ? "selected" : ""}>MULTIRED (39627)</option>
+                </select>
+              </div>
+              <div>
+                <label class="field-label" for="modal-edit-estado">Estado</label>
+                <select id="modal-edit-estado" class="select">${editEstadoOpts}</select>
+              </div>
+              <div>
+                <label class="field-label" for="modal-edit-codigo">Código generado</label>
+                <input id="modal-edit-codigo" class="input mono" value="${Formatters.escapeHtml(
+                  rec.codigo_generado || ""
+                )}" placeholder="Ej: 28003" />
+              </div>
+            </div>
+            <div class="grid-3" style="gap: 8px;">
+              <div>
+                <label class="field-label" for="modal-edit-serie">Serie</label>
+                <select id="modal-edit-serie" class="select">${editSerieOpts}</select>
+              </div>
+              <div>
+                <label class="field-label" for="modal-edit-numero">Número</label>
+                <input id="modal-edit-numero" class="input mono" value="${Formatters.escapeHtml(
+                  rec.numero || ""
+                )}" placeholder="0005454690" />
+              </div>
+              <div>
+                <label class="field-label" for="modal-edit-valor">Valor ($)</label>
+                <input id="modal-edit-valor" type="number" min="0" step="100" class="input mono" value="${
+                  rec.valor !== undefined && rec.valor !== null ? Math.round(Number(rec.valor)) : ""
+                }" placeholder="Vacío = sin valor" />
+              </div>
+            </div>
+            <div class="grid-2" style="gap: 8px;">
+              <div>
+                <label class="field-label" for="modal-edit-motivo">Motivo</label>
+                <select id="modal-edit-motivo" class="select">${editMotivoOpts}</select>
+              </div>
+              <div>
+                <label class="field-label" for="modal-edit-nota">Nota / Causal</label>
+                <select id="modal-edit-nota" class="select">${editNotaOpts}</select>
+              </div>
+            </div>
+            <div class="grid-2" style="gap: 8px;">
+              <div>
+                <label class="field-label" for="modal-edit-obs">Observaciones / PDV</label>
+                <input id="modal-edit-obs" class="input" value="${Formatters.escapeHtml(
+                  rec.observaciones || ""
+                )}" placeholder="Ej: MOVIL - ESTHER JULIA" />
+              </div>
+              <div>
+                <label class="field-label" for="modal-edit-remitente">Solicitante</label>
+                <input id="modal-edit-remitente" class="input" value="${Formatters.escapeHtml(
+                  rec.remitente || ""
+                )}" placeholder="Nombre o número" />
+              </div>
+            </div>
+            <div>
+              <label class="field-label" for="modal-edit-texto">Texto WhatsApp</label>
+              <input id="modal-edit-texto" class="input" value="${Formatters.escapeHtml(
+                rec.texto_mensaje || ""
+              )}" />
+            </div>
+            <div>
+              <label class="field-label" for="modal-edit-detalle">Detalle técnico</label>
+              <textarea id="modal-edit-detalle" class="input" rows="2">${Formatters.escapeHtml(
+                rec.detalle || ""
+              )}</textarea>
+            </div>
+            <div id="modal-edit-sync-wrap" class="${canSyncDbInitial ? "" : "hidden"}">
+              <label style="display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; cursor: pointer;">
+                <input id="modal-edit-sync-db" type="checkbox" ${canSyncDbInitial ? "checked" : ""} />
+                Sincronizar Motivo, Causal y Observaciones en BD Control de Anulados (MySQL)
+              </label>
+            </div>
+            <div style="display: flex; justify-content: flex-end;">
+              <button id="btn-save-edit-record" class="btn btn-primary btn-sm">Guardar cambios</button>
+            </div>
+          </div>
+        </details>
+      </div>`;
 
     const estadoUpper = String(rec.estado || "").toUpperCase();
     const isPendingState = estadoUpper === "REVISION_MANUAL" || estadoUpper === "ERROR";
@@ -195,6 +324,8 @@ export class RecordModal {
             <div class="kv-item"><dt>Texto WhatsApp</dt><dd>${Formatters.escapeHtml(rec.texto_mensaje || "—")}</dd></div>
           </dl>
           <div class="kv-item"><dt>Detalle técnico</dt><dd>${Formatters.escapeHtml(rec.detalle || "—")}</dd></div>
+
+          ${editCardHtml}
 
           ${manageCardHtml}
 
@@ -373,6 +504,85 @@ export class RecordModal {
       }
     });
 
+    const editEstadoSel = document.getElementById("modal-edit-estado") as HTMLSelectElement | null;
+    const editCodigoInp = document.getElementById("modal-edit-codigo") as HTMLInputElement | null;
+    const editSyncWrap = document.getElementById("modal-edit-sync-wrap") as HTMLDivElement | null;
+    const editSyncChk = document.getElementById("modal-edit-sync-db") as HTMLInputElement | null;
+    const syncVisibility = (): void => {
+      if (!editEstadoSel || !editCodigoInp || !editSyncWrap) return;
+      const canSync =
+        editEstadoSel.value.trim().toUpperCase() === "ANULADO" &&
+        /^\d+$/.test(editCodigoInp.value.trim());
+      editSyncWrap.classList.toggle("hidden", !canSync);
+      if (!canSync && editSyncChk) {
+        editSyncChk.checked = false;
+      }
+    };
+    editEstadoSel?.addEventListener("change", () => {
+      syncVisibility();
+      if (
+        editEstadoSel.value.trim().toUpperCase() === "ANULADO" &&
+        /^\d+$/.test((editCodigoInp?.value || "").trim()) &&
+        editSyncChk
+      ) {
+        editSyncChk.checked = true;
+      }
+    });
+    editCodigoInp?.addEventListener("input", syncVisibility);
+
+    const saveEditBtn = document.getElementById("btn-save-edit-record") as HTMLButtonElement | null;
+    if (saveEditBtn) {
+      saveEditBtn.addEventListener("click", async () => {
+        const rawValor = Formatters.byId<HTMLInputElement>("modal-edit-valor").value.trim();
+        let valorVal: number | null = null;
+        if (rawValor !== "") {
+          const parsedVal = Number(rawValor);
+          if (!Number.isFinite(parsedVal) || parsedVal < 0) {
+            this.toast.show("El valor ingresado no es válido", "warn");
+            return;
+          }
+          valorVal = parsedVal;
+        }
+        const estadoVal = Formatters.byId<HTMLSelectElement>("modal-edit-estado").value.trim();
+        const codigoVal = Formatters.byId<HTMLInputElement>("modal-edit-codigo").value.trim();
+        const canSync = estadoVal.toUpperCase() === "ANULADO" && /^\d+$/.test(codigoVal);
+        const syncDb = canSync && Boolean(editSyncChk?.checked);
+
+        saveEditBtn.disabled = true;
+        try {
+          const res = await this.api.updateRecord(rec.id, {
+            zona: Formatters.byId<HTMLSelectElement>("modal-edit-zona").value.trim(),
+            estado: estadoVal,
+            codigo_generado: codigoVal,
+            serie: Formatters.byId<HTMLSelectElement>("modal-edit-serie").value.trim(),
+            numero: Formatters.byId<HTMLInputElement>("modal-edit-numero").value.trim(),
+            valor: valorVal,
+            motivo: Formatters.byId<HTMLSelectElement>("modal-edit-motivo").value.trim(),
+            nota: Formatters.byId<HTMLSelectElement>("modal-edit-nota").value.trim(),
+            observaciones: Formatters.byId<HTMLInputElement>("modal-edit-obs").value.trim(),
+            remitente: Formatters.byId<HTMLInputElement>("modal-edit-remitente").value.trim(),
+            texto_mensaje: Formatters.byId<HTMLInputElement>("modal-edit-texto").value.trim(),
+            detalle: Formatters.byId<HTMLTextAreaElement>("modal-edit-detalle").value.trim(),
+            sync_db: syncDb,
+          });
+          const msg = res.db_message
+            ? `Registro #${rec.id} actualizado. ${res.db_message}`
+            : `Registro #${rec.id} actualizado`;
+          this.toast.show(msg, "ok");
+          await this.onRecordUpdated();
+          await this.open(rec.id);
+        } catch (err) {
+          this.toast.show(err instanceof Error ? err.message : String(err), "err");
+          saveEditBtn.disabled = false;
+        }
+      });
+    }
+
     Formatters.byId<HTMLDivElement>("detail-modal").classList.remove("hidden");
+    if (options?.openEdit) {
+      window.requestAnimationFrame(() => {
+        document.getElementById("modal-edit-details")?.scrollIntoView({ block: "nearest" });
+      });
+    }
   }
 }

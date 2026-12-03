@@ -6,6 +6,7 @@ import json
 import os
 import tempfile
 import unittest
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -674,7 +675,7 @@ class VisionFailoverTests(unittest.TestCase):
                 batch = extract_batch_with_gemini(img_path, "", api_key="test-key", model="gemini-4-hydrogen")
             self.assertEqual(mock_post.call_count, 2)
             pass2_input = mock_post.call_args_list[1].kwargs["json"]["input"]
-            self.assertEqual(sum(1 for part in pass2_input if part.get("type") == "image"), 3)
+            self.assertEqual(sum(1 for part in pass2_input if part.get("type") == "image"), 4)
             self.assertEqual(len(batch.formularios), 1)
             self.assertTrue(batch.formularios[0].tiene_marca_anulado)
 
@@ -711,28 +712,35 @@ class VisionFailoverTests(unittest.TestCase):
             self.assertEqual(mock_post_two.call_count, 1)
             self.assertFalse(two_batch.formularios[0].tiene_marca_anulado)
 
-            # Cuando pasada 1 usa gemini-3.5-flash-lite y el no-lite de pasada 2 devuelve 503,
+            # Cuando pasada 1 usa gemini-3.5-flash-lite y el no-lite de pasada 2 devuelve 503 (reintenta 1 vez),
             # hace failover a gemini-3.5-flash-lite y confirma la marca
             reset_gemini_model_cooldowns()
             resp_503 = MagicMock(status_code=503, text='{"error":{"code":"service_unavailable"}}')
-            with patch(
-                "src.extraction.vision.requests.post",
-                side_effect=[pass1_unmarked, resp_503, pass2_confirmed],
-            ) as mock_post_failover:
+            with (
+                patch("src.extraction.vision.time.sleep"),
+                patch(
+                    "src.extraction.vision.requests.post",
+                    side_effect=[pass1_unmarked, resp_503, resp_503, pass2_confirmed],
+                ) as mock_post_failover,
+            ):
                 failover_batch = extract_batch_with_gemini(img_path, "", api_key="test-key", model="gemini-3.5-flash-lite")
-            self.assertEqual(mock_post_failover.call_count, 3)
+            self.assertEqual(mock_post_failover.call_count, 4)
             self.assertEqual(mock_post_failover.call_args_list[1].kwargs["json"]["model"], "gemini-4-hydrogen")
-            self.assertEqual(mock_post_failover.call_args_list[2].kwargs["json"]["model"], "gemini-3.5-flash-lite")
+            self.assertEqual(mock_post_failover.call_args_list[2].kwargs["json"]["model"], "gemini-4-hydrogen")
+            self.assertEqual(mock_post_failover.call_args_list[3].kwargs["json"]["model"], "gemini-3.5-flash-lite")
             self.assertTrue(failover_batch.formularios[0].tiene_marca_anulado)
 
-            # Si todos los candidatos de pasada 2 fallan con 503, retorna tiene_marca_anulado=False sin lanzar excepción
+            # Si todos los candidatos de pasada 2 fallan con 503 (2 intentos c/u), retorna tiene_marca_anulado=False
             reset_gemini_model_cooldowns()
-            with patch(
-                "src.extraction.vision.requests.post",
-                side_effect=[pass1_unmarked, resp_503, resp_503, resp_503, resp_503, resp_503],
-            ) as mock_post_err:
+            with (
+                patch("src.extraction.vision.time.sleep"),
+                patch(
+                    "src.extraction.vision.requests.post",
+                    side_effect=[pass1_unmarked, *([resp_503] * 10)],
+                ) as mock_post_err,
+            ):
                 fallback_batch = extract_batch_with_gemini(img_path, "", api_key="test-key", model="gemini-4-hydrogen")
-            self.assertEqual(mock_post_err.call_count, 6)
+            self.assertEqual(mock_post_err.call_count, 11)
             self.assertFalse(fallback_batch.formularios[0].tiene_marca_anulado)
 
 
@@ -3143,6 +3151,230 @@ class PendingQueueAndManualRecoveryTests(unittest.TestCase):
             self.assertTrue(deleted["ok"])
             reloaded_after = PuntosVentaCatalog.from_csv(settings.puntos_venta_path)
             self.assertIsNone(reloaded_after.get_by_codigo("55001", zona="39627"))
+
+    def test_alert_message_includes_urgent_cutoff_countdown(self) -> None:
+        now_dt = datetime(2026, 12, 3, 19, 45, 0)
+        urgent = ProcessOutcome(
+            estado="RECHAZADO",
+            zona="39627",
+            empresa="MULTIRED",
+            serie="G1M",
+            numero="0004984990",
+            valor=8000.0,
+            fecha_sorteo="03/12/2026",
+            hora_final="20:00:00",
+            detalle="Sin marca visible",
+        )
+        normal = ProcessOutcome(
+            estado="REVISION_MANUAL",
+            zona="39628",
+            empresa="SERVIRED",
+            serie="G1S",
+            numero="0003061885",
+            valor=8000.0,
+            fecha_sorteo="03/12/2026",
+            hora_final="22:00:00",
+            detalle="Precio no coincide",
+        )
+        closed = ProcessOutcome(
+            estado="RECHAZADO",
+            zona="39628",
+            empresa="SERVIRED",
+            serie="G1S",
+            numero="0001111111",
+            fecha_sorteo="03/12/2026",
+            hora_final="19:30:00",
+            detalle="Cerrada",
+        )
+        msg = format_alert_message(
+            [urgent, normal, closed],
+            grupo="ANULADOS",
+            remitente="Yuleisy",
+            texto_mensaje="Error en valor",
+            now_dt=now_dt,
+        )
+        self.assertIn("🚨 URGENTE: cierra en 15 min (20:00:00)", msg)
+        self.assertIn("⏰ 22:00:00 (faltan 135 min)", msg)
+        self.assertIn("⛔ Lotería ya cerrada (19:30:00)", msg)
+
+
+class WebEditRecordTests(unittest.TestCase):
+    def test_storage_update_solicitud_validates_and_updates_fields(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            storage = AuditStorage(Path(tmp) / "edit.db")
+            rid = storage.save_solicitud(
+                wa_message_id="msg-edit-1",
+                grupo="ANULADOS JAMUNDÍ",
+                zona="39628",
+                remitente="Esther",
+                foto_path="",
+                texto_mensaje="No imprimio",
+                serie="G1S",
+                numero="0002166715",
+                motivo="NO IMPRESO",
+                nota="No imprimio la serie",
+                observaciones="MOVIL - ESTHER",
+                valor=15000.0,
+                estado="ANULADO",
+                codigo_generado="28003",
+                detalle="Registrado",
+            )
+            updated = storage.update_solicitud(
+                rid,
+                motivo="mal impreso",
+                nota="Informacion incompleta",
+                observaciones="MOVIL - ESTHER JULIA - MAL IMPRESO",
+                valor="",
+            )
+            self.assertIsNotNone(updated)
+            assert updated is not None
+            self.assertEqual(updated["motivo"], "MAL IMPRESO")
+            self.assertEqual(updated["nota"], "Informacion incompleta")
+            self.assertEqual(updated["observaciones"], "MOVIL - ESTHER JULIA - MAL IMPRESO")
+            self.assertIsNone(updated["valor"])
+
+            with self.assertRaises(ValueError):
+                storage.update_solicitud(rid, estado="INVENTADO")
+            with self.assertRaises(ValueError):
+                storage.update_solicitud(rid, zona="99999")
+            with self.assertRaises(ValueError):
+                storage.update_solicitud(rid, motivo="MOTIVO_NO_VALIDO")
+            self.assertIsNone(storage.update_solicitud(999999, observaciones="nada"))
+
+    def test_processor_update_record_syncs_db_and_aborts_on_db_failure(self) -> None:
+        from src.transport.bridge_worker import handle_command
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            settings = replace(_load_isolated_settings(root), dry_run=False)
+            storage = AuditStorage(root / "proc_edit.db")
+            rid = storage.save_solicitud(
+                wa_message_id="msg-edit-2",
+                grupo="ANULADOS JAMUNDÍ",
+                zona="39628",
+                remitente="Esther",
+                foto_path="",
+                texto_mensaje="No imprimio",
+                serie="G1S",
+                numero="0002166715",
+                motivo="NO IMPRESO",
+                nota="No imprimio la serie",
+                observaciones="MOVIL - ESTHER",
+                valor=15000.0,
+                estado="ANULADO",
+                codigo_generado="28003",
+                detalle="Registrado",
+            )
+            client = MagicMock()
+            client.actualizar_anulacion.return_value = (
+                True,
+                "Actualizado en ANULADOS_NEW_JAMUNDI (SERVIRED (Jamundi) · #28003).",
+            )
+            processor = AnnulmentProcessor(settings=settings, client=client, storage=storage)
+
+            resp = handle_command(
+                {
+                    "id": 400,
+                    "cmd": "update_record",
+                    "record_id": rid,
+                    "motivo": "MAL IMPRESO",
+                    "nota": "Informacion incompleta",
+                    "observaciones": "MOVIL - ESTHER CORREGIDO",
+                    "valor": 15000,
+                    "sync_db": True,
+                },
+                processor,
+            )
+            self.assertEqual(resp["type"], "record_updated")
+            self.assertTrue(resp["ok"])
+            self.assertTrue(resp["db_synced"])
+            self.assertEqual(resp["record"]["motivo"], "MAL IMPRESO")
+            client.actualizar_anulacion.assert_called_once_with(
+                zona="39628",
+                codigo="28003",
+                motivo="MAL IMPRESO",
+                nota="Informacion incompleta",
+                observaciones="MOVIL - ESTHER CORREGIDO",
+                dry_run=False,
+            )
+
+            # Si MySQL falla al sincronizar, NO debe sobreescribir SQLite
+            client.actualizar_anulacion.return_value = (False, "No se encontró el código #28003 en ANULADOS_NEW_JAMUNDI.")
+            err_resp = handle_command(
+                {
+                    "id": 401,
+                    "cmd": "update_record",
+                    "record_id": rid,
+                    "motivo": "BIEN IMPRESO",
+                    "nota": "Otros",
+                    "sync_db": True,
+                },
+                processor,
+            )
+            self.assertEqual(err_resp["type"], "error")
+            unchanged = storage.get_solicitud(rid)
+            assert unchanged is not None
+            self.assertEqual(unchanged["motivo"], "MAL IMPRESO")
+
+    def test_direct_db_client_actualizar_anulacion_updates_state_or_preserves_approved(self) -> None:
+        client = DirectAnuladosDBClient(
+            oracle_host="oracle-host",
+            oracle_port=1521,
+            oracle_sid="BDMM028",
+            oracle_user="u",
+            oracle_pass="p",
+            mysql_host="localhost",
+            mysql_port=3306,
+            mysql_db="gamble",
+            mysql_user="mu",
+            mysql_pass="mp",
+            bot_user_label="BOT_TEST",
+        )
+
+        # Caso 1: PENDIENTE -> MAL IMPRESO actualiza ESTADO a '' y ESTADO_ENTREGA a 'P'
+        cur1 = MagicMock()
+        cur1.fetchone.return_value = ("G1S0002166715", "15000", "0", "31526727", "ESTHER", "03/12/2026", "PENDIENTE", "N")
+        conn1 = MagicMock()
+        conn1.cursor.return_value.__enter__.return_value = cur1
+
+        with patch.object(client, "_connect_mysql", return_value=conn1):
+            ok, msg = client.actualizar_anulacion(
+                zona="39628",
+                codigo="28003",
+                motivo="MAL IMPRESO",
+                nota="Informacion incompleta",
+                observaciones="CORREGIDO",
+                dry_run=False,
+            )
+        self.assertTrue(ok)
+        self.assertIn("#28003", msg)
+        update_sql, update_params = cur1.execute.call_args_list[1].args
+        self.assertIn("UPDATE `ANULADOS_NEW_JAMUNDI`", update_sql)
+        self.assertEqual(update_params, ("MAL IMPRESO", "Informacion incompleta", "CORREGIDO", "", "P", 28003))
+        hist_sql, hist_params = cur1.execute.call_args_list[2].args
+        self.assertIn("INSERT INTO `HIST_ANULADOS_NEW_JAMUNDI`", hist_sql)
+        self.assertEqual(hist_params[9], "EDITADO_WEB")
+        conn1.commit.assert_called_once()
+
+        # Caso 2: APROBADO conserva su estado actual
+        cur2 = MagicMock()
+        cur2.fetchone.return_value = ("G1M0004984990", "8000", "0", "23137276", "YULEISY", "03/12/2026", "APROBADO", "E")
+        conn2 = MagicMock()
+        conn2.cursor.return_value.__enter__.return_value = cur2
+
+        with patch.object(client, "_connect_mysql", return_value=conn2):
+            ok2, _ = client.actualizar_anulacion(
+                zona="39627",
+                codigo="19001",
+                motivo="BIEN IMPRESO",
+                nota="Error en el valor del formulario",
+                observaciones="OBS",
+                dry_run=False,
+            )
+        self.assertTrue(ok2)
+        _, update_params2 = cur2.execute.call_args_list[1].args
+        self.assertEqual(update_params2, ("BIEN IMPRESO", "Error en el valor del formulario", "OBS", "APROBADO", "E", 19001))
+        conn2.commit.assert_called_once()
 
 
 if __name__ == "__main__":

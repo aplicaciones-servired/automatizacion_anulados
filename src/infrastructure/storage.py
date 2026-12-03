@@ -13,7 +13,18 @@ from pathlib import Path
 from typing import Any
 
 from src.core.config import Settings, normalize_wa_phone, normalize_wa_phone_list
+from src.core.models import VALID_MOTIVOS, VALID_NOTAS, normalize_numero
 
+VALID_RECORD_ESTADOS: tuple[str, ...] = (
+    "ANULADO",
+    "DRY_RUN",
+    "RECHAZADO",
+    "REVISION_MANUAL",
+    "ERROR",
+    "DUPLICADO",
+    "IGNORADO",
+)
+_UNSET = object()
 LEARNING_TYPES: tuple[str, ...] = ("pdv_alias", "motivo_patron", "ignorar_patron", "instruccion")
 LEARNING_ORIGINS: tuple[str, ...] = ("auto", "manual")
 _IGNORE_GUARD_KEYWORDS: tuple[str, ...] = ("ANULA", "G1S", "G1M", "QUINCENAZO", "DOMINGUERO", "NO IMPRIM")
@@ -637,6 +648,121 @@ class AuditStorage:
                     """,
                     (rid,),
                 )
+        return self.get_solicitud(rid)
+
+    def update_solicitud(
+        self,
+        record_id: int,
+        *,
+        zona: Any = _UNSET,
+        serie: Any = _UNSET,
+        numero: Any = _UNSET,
+        motivo: Any = _UNSET,
+        nota: Any = _UNSET,
+        observaciones: Any = _UNSET,
+        valor: Any = _UNSET,
+        estado: Any = _UNSET,
+        codigo_generado: Any = _UNSET,
+        detalle: Any = _UNSET,
+        texto_mensaje: Any = _UNSET,
+        remitente: Any = _UNSET,
+    ) -> dict[str, Any] | None:
+        """Actualiza campos editables de una solicitud existente y retorna el registro actualizado."""
+        rid = int(record_id)
+        existing = self.get_solicitud(rid)
+        if existing is None:
+            return None
+
+        assignments: list[str] = []
+        params: list[Any] = []
+
+        if zona is not _UNSET:
+            zona_clean = str(zona or "").strip()
+            if zona_clean not in {"39628", "39627"}:
+                raise ValueError(f"Zona inválida: {zona_clean}")
+            assignments.append("zona = ?")
+            params.append(zona_clean)
+
+        if estado is not _UNSET:
+            estado_clean = str(estado or "").strip().upper()
+            if estado_clean not in VALID_RECORD_ESTADOS:
+                raise ValueError(f"Estado inválido: {estado_clean}")
+            assignments.append("estado = ?")
+            params.append(estado_clean)
+
+        if serie is not _UNSET:
+            serie_clean = str(serie or "").strip().upper()[:20]
+            assignments.append("serie = ?")
+            params.append(serie_clean)
+
+        if numero is not _UNSET:
+            raw_num = str(numero or "").strip()
+            if not raw_num:
+                numero_clean = ""
+            elif re.fullmatch(r"[\d\s\-]+", raw_num):
+                numero_clean = normalize_numero(raw_num)
+            else:
+                numero_clean = raw_num[:32]
+            assignments.append("numero = ?")
+            params.append(numero_clean)
+
+        if motivo is not _UNSET:
+            motivo_clean = str(motivo or "").strip().upper()
+            if motivo_clean and motivo_clean not in VALID_MOTIVOS:
+                raise ValueError(f"Motivo inválido: {motivo_clean}")
+            assignments.append("motivo = ?")
+            params.append(motivo_clean)
+
+        if nota is not _UNSET:
+            nota_clean = str(nota or "").strip()
+            if nota_clean and nota_clean not in VALID_NOTAS:
+                raise ValueError(f"Causal (nota) inválida: {nota_clean}")
+            assignments.append("nota = ?")
+            params.append(nota_clean)
+
+        if observaciones is not _UNSET:
+            assignments.append("observaciones = ?")
+            params.append(str(observaciones or "").strip())
+
+        if valor is not _UNSET:
+            if valor is None or str(valor).strip() == "":
+                valor_norm: float | None = None
+            else:
+                try:
+                    valor_norm = float(valor)
+                except (TypeError, ValueError) as exc:
+                    raise ValueError("El valor debe ser numérico.") from exc
+                if valor_norm < 0:
+                    raise ValueError("El valor no puede ser negativo.")
+            assignments.append("valor = ?")
+            params.append(valor_norm)
+
+        if codigo_generado is not _UNSET:
+            cod_clean = str(codigo_generado or "").strip()
+            assignments.append("codigo_generado = ?")
+            params.append(cod_clean if cod_clean else None)
+
+        if detalle is not _UNSET:
+            assignments.append("detalle = ?")
+            params.append(str(detalle or "").strip())
+
+        if texto_mensaje is not _UNSET:
+            assignments.append("texto_mensaje = ?")
+            params.append(str(texto_mensaje or "").strip())
+
+        if remitente is not _UNSET:
+            assignments.append("remitente = ?")
+            params.append(str(remitente or "").strip())
+
+        if not assignments:
+            return existing
+
+        params.append(rid)
+        with closing(self._connect()) as conn, conn:
+            conn.execute(
+                f"UPDATE solicitudes SET {', '.join(assignments)} WHERE id = ?",
+                params,
+            )
         return self.get_solicitud(rid)
 
     @staticmethod

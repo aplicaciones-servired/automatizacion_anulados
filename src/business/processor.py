@@ -5,16 +5,25 @@ from __future__ import annotations
 import logging
 import re
 import unicodedata
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
 from src.core.config import Settings
 from src.infrastructure.control_anulados import ControlAnuladosClient
-from src.core.models import ExtractedTicket, LookupResult, ProcessOutcome, ZONA_NAMES, normalize_numero
+from src.core.models import (
+    ExtractedTicket,
+    LookupResult,
+    ProcessOutcome,
+    VALID_MOTIVOS,
+    VALID_NOTAS,
+    ZONA_NAMES,
+    normalize_numero,
+)
 from src.business.puntos_venta import PuntosVentaCatalog, format_observacion
-from src.business.rules import validate_series_for_zona, validate_ticket_for_annulment
-from src.infrastructure.storage import AuditStorage, _norm_learning_pattern
+from src.business.rules import _now_bogota, parse_cierre_datetime, validate_series_for_zona, validate_ticket_for_annulment
+from src.infrastructure.storage import AuditStorage, _UNSET, _norm_learning_pattern
 from src.extraction.vision import extract_ticket_info, extract_tickets_batch
 
 logger = logging.getLogger(__name__)
@@ -86,12 +95,14 @@ def format_alert_message(
     grupo: str,
     remitente: str,
     texto_mensaje: str = "",
+    now_dt: datetime | None = None,
 ) -> str:
     """Construye la alerta privada para el responsable cuando un formulario no se pudo anular."""
     failed = [o for o in outcomes if o.estado in {"RECHAZADO", "REVISION_MANUAL", "ERROR"}]
     if not failed:
         return ""
 
+    ref_now = now_dt or _now_bogota()
     header_lines = [
         "🚨 *ALERTA — NO SE PUDO ANULAR*",
         f"• *Grupo:* {grupo}",
@@ -114,6 +125,16 @@ def format_alert_message(
         if item.valor is not None:
             valor_txt = f"${int(item.valor):,}".replace(",", ".")
             lines.append(f"• *Valor:* {valor_txt}")
+        if item.fecha_sorteo and item.hora_final:
+            cierre_dt = parse_cierre_datetime(item.fecha_sorteo, item.hora_final, ref_dt=ref_now)
+            if cierre_dt is not None:
+                mins_left = int((cierre_dt - ref_now).total_seconds() // 60)
+                if mins_left <= 0:
+                    lines.append(f"• *Cierre:* ⛔ Lotería ya cerrada ({item.hora_final})")
+                elif mins_left <= 30:
+                    lines.append(f"• *Cierre:* 🚨 URGENTE: cierra en {mins_left} min ({item.hora_final})")
+                else:
+                    lines.append(f"• *Cierre:* ⏰ {item.hora_final} (faltan {mins_left} min)")
         lines.append(f"• *Motivo:* {item.detalle}")
         item_blocks.append("\n".join(lines))
 
@@ -474,6 +495,8 @@ class AnnulmentProcessor:
                 nota=extracted.nota or "",
                 observaciones=extracted.observaciones or "",
                 valor=lookup.valor,
+                fecha_sorteo=lookup.fecha_sorteo,
+                hora_final=lookup.hora_final,
                 codigo_generado=lookup.existing_codigo,
                 detalle=validation.reason,
             )
@@ -505,6 +528,8 @@ class AnnulmentProcessor:
                     nota=validation.nota,
                     observaciones=validation.observaciones,
                     valor=lookup.valor,
+                    fecha_sorteo=lookup.fecha_sorteo,
+                    hora_final=lookup.hora_final,
                     detalle=(
                         f"El punto de venta {matched_any.nombre_pdv} (código {pdv_code_db}) "
                         f"pertenece a {empresa_ok} ({matched_any.zona}), no a {empresa} ({zona})."
@@ -564,6 +589,8 @@ class AnnulmentProcessor:
                 nota=validation.nota,
                 observaciones=obs_final,
                 valor=lookup.valor,
+                fecha_sorteo=lookup.fecha_sorteo,
+                hora_final=lookup.hora_final,
                 detalle=f"Error al registrar en insert-central.php: {exc}",
             )
             outcome.reply_text = format_whatsapp_reply(outcome)
@@ -582,6 +609,8 @@ class AnnulmentProcessor:
             nota=validation.nota,
             observaciones=obs_final,
             valor=lookup.valor,
+            fecha_sorteo=lookup.fecha_sorteo,
+            hora_final=lookup.hora_final,
             codigo_generado=codigo,
             detalle=msg,
             payload_simulado=payload,
@@ -760,6 +789,100 @@ class AnnulmentProcessor:
 
         updated_rec = self.storage.get_solicitud(int(record_id)) or rec
         return (outcome, outcome.reply_text, updated_rec)
+
+    def update_record(
+        self,
+        record_id: int,
+        *,
+        zona: Any = _UNSET,
+        serie: Any = _UNSET,
+        numero: Any = _UNSET,
+        motivo: Any = _UNSET,
+        nota: Any = _UNSET,
+        observaciones: Any = _UNSET,
+        valor: Any = _UNSET,
+        estado: Any = _UNSET,
+        codigo_generado: Any = _UNSET,
+        detalle: Any = _UNSET,
+        texto_mensaje: Any = _UNSET,
+        remitente: Any = _UNSET,
+        sync_db: bool = False,
+    ) -> tuple[dict[str, Any], bool, str]:
+        """Actualiza los campos de un registro en SQLite y opcionalmente en MySQL si está ANULADO."""
+        rid = int(record_id)
+        existing = self.storage.get_solicitud(rid)
+        if existing is None:
+            raise ValueError("Solicitud no encontrada.")
+
+        eff_zona = str(existing.get("zona") or "").strip() if zona is _UNSET else str(zona or "").strip()
+        eff_estado = (
+            str(existing.get("estado") or "").strip().upper()
+            if estado is _UNSET
+            else str(estado or "").strip().upper()
+        )
+        eff_codigo = (
+            str(existing.get("codigo_generado") or "").strip()
+            if codigo_generado is _UNSET
+            else str(codigo_generado or "").strip()
+        )
+        eff_motivo = (
+            str(existing.get("motivo") or "").strip().upper()
+            if motivo is _UNSET
+            else str(motivo or "").strip().upper()
+        )
+        eff_nota = str(existing.get("nota") or "").strip() if nota is _UNSET else str(nota or "").strip()
+        eff_obs = (
+            str(existing.get("observaciones") or "").strip()
+            if observaciones is _UNSET
+            else str(observaciones or "").strip()
+        )
+
+        db_synced = False
+        db_message = ""
+        if sync_db:
+            if eff_estado != "ANULADO":
+                raise ValueError("Solo se puede sincronizar con la BD externa cuando el estado es ANULADO.")
+            if not eff_codigo or not eff_codigo.isdigit():
+                raise ValueError("Se requiere un código generado numérico para sincronizar con la BD externa.")
+            if not eff_motivo or eff_motivo not in VALID_MOTIVOS:
+                raise ValueError("Motivo inválido o vacío para sincronizar con la BD externa.")
+            if not eff_nota or eff_nota not in VALID_NOTAS:
+                raise ValueError("Causal (nota) inválida o vacía para sincronizar con la BD externa.")
+
+            updater = getattr(self.client, "actualizar_anulacion", None)
+            if callable(updater):
+                ok_db, db_message = updater(
+                    zona=eff_zona,
+                    codigo=eff_codigo,
+                    motivo=eff_motivo,
+                    nota=eff_nota,
+                    observaciones=eff_obs,
+                    dry_run=self.settings.dry_run,
+                )
+                if not ok_db and not self.settings.dry_run:
+                    raise ValueError(db_message or "No se pudo actualizar la anulación en la BD externa.")
+                db_synced = bool(ok_db)
+            else:
+                db_message = "Sincronización externa solo disponible en modo BD directo."
+
+        updated = self.storage.update_solicitud(
+            rid,
+            zona=zona,
+            serie=serie,
+            numero=numero,
+            motivo=motivo,
+            nota=nota,
+            observaciones=observaciones,
+            valor=valor,
+            estado=estado,
+            codigo_generado=codigo_generado,
+            detalle=detalle,
+            texto_mensaje=texto_mensaje,
+            remitente=remitente,
+        )
+        if updated is None:
+            raise ValueError("Solicitud no encontrada.")
+        return (updated, db_synced, db_message)
 
     def _save(
         self,

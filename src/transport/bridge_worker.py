@@ -312,6 +312,47 @@ def handle_command(
                 "record": updated_rec,
             }
 
+        if action == "update_record":
+            raw_id = cmd.get("record_id")
+            if raw_id is None or str(raw_id).strip() == "":
+                raise ValueError("El comando 'update_record' requiere 'record_id'.")
+            rec_id = int(raw_id)
+            editable_fields = (
+                "zona",
+                "serie",
+                "numero",
+                "motivo",
+                "nota",
+                "observaciones",
+                "valor",
+                "estado",
+                "codigo_generado",
+                "detalle",
+                "texto_mensaje",
+                "remitente",
+            )
+            kwargs: dict[str, Any] = {
+                field: cmd[field] for field in editable_fields if field in cmd
+            }
+            kwargs["sync_db"] = bool(cmd.get("sync_db", False))
+            updated_rec, db_synced, db_message = processor.update_record(rec_id, **kwargs)
+            log.info(
+                "Registro #%s editado desde panel web (estado=%s, serie=%s%s, db_synced=%s)",
+                rec_id,
+                updated_rec.get("estado"),
+                updated_rec.get("serie") or "",
+                updated_rec.get("numero") or "",
+                db_synced,
+            )
+            return {
+                "type": "record_updated",
+                "id": req_id,
+                "ok": True,
+                "record": updated_rec,
+                "db_synced": db_synced,
+                "db_message": db_message,
+            }
+
         if action == "list_catalog":
             zona_filter = str(cmd.get("zona") or "").strip()
             search_filter = str(cmd.get("search") or "").strip().lower()

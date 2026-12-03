@@ -1,5 +1,15 @@
 export const VALID_SERIES: readonly string[] = ["G1S", "G1M", "100", "200"];
 
+export const VALID_ESTADOS: readonly string[] = [
+  "ANULADO",
+  "DRY_RUN",
+  "RECHAZADO",
+  "REVISION_MANUAL",
+  "ERROR",
+  "DUPLICADO",
+  "IGNORADO",
+];
+
 export const VALID_MOTIVOS: readonly string[] = [
   "NO IMPRESO",
   "MAL IMPRESO",
@@ -221,6 +231,29 @@ export interface ManualAnnulPayload {
 export interface ResolveRecordPayload {
   resolved: boolean;
   nota?: string;
+}
+
+export interface UpdateRecordPayload {
+  zona?: string;
+  estado?: string;
+  serie?: string;
+  numero?: string;
+  motivo?: string;
+  nota?: string;
+  observaciones?: string;
+  valor?: number | null;
+  codigo_generado?: string;
+  detalle?: string;
+  texto_mensaje?: string;
+  remitente?: string;
+  sync_db?: boolean;
+}
+
+export interface UpdateRecordResponse {
+  ok: boolean;
+  record?: RecordItem | null;
+  db_synced?: boolean;
+  db_message?: string;
 }
 
 export interface DailyReportRow {

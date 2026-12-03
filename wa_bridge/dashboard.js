@@ -672,6 +672,44 @@ function createDashboardServer({ config, worker, getBotState, actions }) {
         return;
       }
 
+      if ((method === 'PUT' || method === 'PATCH') && /^\/api\/records\/\d+$/.test(pathname)) {
+        const recordId = Number(pathname.split('/')[3]);
+        const body = await readJsonBody(req);
+        const cmdPayload = {
+          cmd: 'update_record',
+          record_id: recordId,
+          sync_db: Boolean(body.sync_db),
+        };
+        const editableFields = [
+          'zona',
+          'serie',
+          'numero',
+          'motivo',
+          'nota',
+          'observaciones',
+          'valor',
+          'estado',
+          'codigo_generado',
+          'detalle',
+          'texto_mensaje',
+          'remitente',
+        ];
+        for (const field of editableFields) {
+          if (Object.prototype.hasOwnProperty.call(body, field) && body[field] !== undefined) {
+            cmdPayload[field] = body[field];
+          }
+        }
+        const resp = await worker.sendCommand(cmdPayload);
+        broadcast('record_processed', { record_id: recordId });
+        sendJson(res, 200, {
+          ok: true,
+          record: resp.record || null,
+          db_synced: Boolean(resp.db_synced),
+          db_message: resp.db_message || '',
+        });
+        return;
+      }
+
       if (method === 'GET' && pathname.startsWith('/api/records/')) {
         const idStr = pathname.slice('/api/records/'.length);
         if (!/^\d+$/.test(idStr)) {

@@ -559,6 +559,109 @@ class DirectAnuladosDBClient:
         finally:
             mconn.close()
 
+    def actualizar_anulacion(
+        self,
+        *,
+        zona: str,
+        codigo: str,
+        motivo: str,
+        nota: str,
+        observaciones: str = "",
+        dry_run: bool = False,
+    ) -> tuple[bool, str]:
+        """Actualiza MOTIVO, NOTA y OBSERVACIONES_REGISTRO en MySQL y deja rastro en HIST_*."""
+        motivo_clean = (motivo or "").strip().upper()
+        nota_clean = (nota or "").strip()
+        if motivo_clean not in VALID_MOTIVOS:
+            raise ValueError(f"Motivo inválido: {motivo}")
+        if nota_clean not in VALID_NOTAS:
+            raise ValueError(f"Causal (NOTA) inválida: {nota}")
+
+        zona_clean = (zona or "").strip()
+        if zona_clean not in _TABLE_BY_ZONA:
+            return (False, f"Zona no soportada para actualización directa: {zona}")
+
+        codigo_str = str(codigo or "").strip()
+        if not codigo_str.isdigit() or int(codigo_str) <= 0:
+            raise ValueError(f"Código de anulación inválido para BD externa: {codigo}")
+        codigo_int = int(codigo_str)
+
+        if dry_run:
+            return (False, "Modo simulación (DRY_RUN) activo: no se modificó la BD externa.")
+
+        tabla_destino, tabla_hist, empresa_desc = _TABLE_BY_ZONA[zona_clean]
+        obs_clean = (observaciones or "").strip()
+        login_bot = self.bot_user_label or "BOT_ANULADOS"
+        login_hist = login_bot[:25]
+
+        mconn = self._connect_mysql()
+        try:
+            with mconn.cursor() as cur:
+                cur.execute(
+                    f"SELECT SERIE, VALOR, UTILIDAD_C, DOCUMENTO_C, NOMBRE_C, FECHA, ESTADO, ESTADO_ENTREGA "
+                    f"FROM `{tabla_destino}` WHERE CODIGO = %s LIMIT 1",
+                    (codigo_int,),
+                )
+                row = cur.fetchone()
+                if not row:
+                    mconn.rollback()
+                    return (False, f"No se encontró el código #{codigo_int} en {tabla_destino}.")
+
+                serie_val = _as_str(row[0])
+                valor_val = _as_str(row[1], "0")
+                utilidad_val = _as_str(row[2], "0")
+                doc_val = _as_str(row[3])
+                nombre_val = _as_str(row[4])
+                fecha_val = _as_str(row[5]) or _now_bogota().strftime("%d/%m/%Y")
+                estado_actual = _as_str(row[6]).upper()
+                entrega_actual = _as_str(row[7]).upper()
+
+                if estado_actual in {"", "PENDIENTE"} and entrega_actual in {"", "P", "N"}:
+                    estado_guardar = "PENDIENTE" if motivo_clean == "NO IMPRESO" else ""
+                    entrega_guardar = "N" if motivo_clean == "NO IMPRESO" else "P"
+                else:
+                    estado_guardar = estado_actual
+                    entrega_guardar = entrega_actual
+
+                cur.execute(
+                    f"UPDATE `{tabla_destino}` "
+                    "SET MOTIVO = %s, NOTA = %s, OBSERVACIONES_REGISTRO = %s, ESTADO = %s, ESTADO_ENTREGA = %s "
+                    "WHERE CODIGO = %s",
+                    (motivo_clean, nota_clean, obs_clean, estado_guardar, entrega_guardar, codigo_int),
+                )
+                cur.execute(
+                    f"INSERT INTO `{tabla_hist}` "
+                    "(CODIGO, SERIE, VALOR, UTILIDAD_C, DOCUMENTO_C, NOMBRE_C, MOTIVO, FECHA, "
+                    "ESTADO_ENTREGA, ESTADO, FECHASYS, LOGIN, NOTA, OBSERVACIONES_REGISTRO, FECHA_ACTUALIZACION) "
+                    "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW(), %s, %s, %s, NOW())",
+                    (
+                        codigo_int,
+                        serie_val,
+                        valor_val,
+                        utilidad_val,
+                        doc_val,
+                        nombre_val,
+                        motivo_clean,
+                        fecha_val,
+                        entrega_guardar,
+                        "EDITADO_WEB",
+                        login_hist,
+                        nota_clean,
+                        obs_clean,
+                    ),
+                )
+
+            mconn.commit()
+            return (
+                True,
+                f"Actualizado en {tabla_destino} ({empresa_desc} · #{codigo_int}) e historial {tabla_hist}.",
+            )
+        except Exception:
+            mconn.rollback()
+            raise
+        finally:
+            mconn.close()
+
 
 def create_backend_client(settings: Settings) -> DirectAnuladosDBClient | ControlAnuladosClient:
     """Crea el cliente según `BACKEND_MODE` (`db` directo Oracle+MySQL o `web` HTTP)."""

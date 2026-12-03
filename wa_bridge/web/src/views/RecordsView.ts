@@ -131,7 +131,12 @@ export class RecordsView extends BaseView {
                 : "—"
             }</td>
             <td class="truncate" title="${Formatters.escapeHtml(r.detalle || "")}">${Formatters.escapeHtml(r.detalle || "—")}</td>
-            <td><button class="btn btn-xs btn-primary view-rec-btn" data-id="${r.id}">Ver</button></td>
+            <td>
+              <div style="display: flex; gap: 4px; flex-wrap: nowrap;">
+                <button class="btn btn-xs btn-primary view-rec-btn" data-id="${r.id}">Ver</button>
+                <button class="btn btn-xs edit-rec-btn" data-id="${r.id}" title="Editar registro #${r.id}">Editar</button>
+              </div>
+            </td>
           </tr>`
           )
           .join("")
