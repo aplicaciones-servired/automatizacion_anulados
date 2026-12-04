@@ -675,7 +675,7 @@ class VisionFailoverTests(unittest.TestCase):
                 batch = extract_batch_with_gemini(img_path, "", api_key="test-key", model="gemini-4-hydrogen")
             self.assertEqual(mock_post.call_count, 2)
             pass2_input = mock_post.call_args_list[1].kwargs["json"]["input"]
-            self.assertEqual(sum(1 for part in pass2_input if part.get("type") == "image"), 4)
+            self.assertEqual(sum(1 for part in pass2_input if part.get("type") == "image"), 5)
             self.assertEqual(len(batch.formularios), 1)
             self.assertTrue(batch.formularios[0].tiene_marca_anulado)
 
