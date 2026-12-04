@@ -291,7 +291,7 @@ def _encode_jpeg_bytes(img: Image.Image, max_side: int = 1400, quality: int = 90
 
 
 def prepare_mark_check_views_jpeg_bytes(image_path: Path, max_side: int = 1400) -> list[bytes]:
-    """Genera 5 vistas (normal, rotada 50°, tinta azul 50°, tinta roja/fucsia 65° y vertical 90°) para marcas difíciles."""
+    """Genera 3 vistas adaptativas (normal, rotada 50° y filtro de tinta roja/fucsia o azul) para marcas difíciles."""
     with Image.open(image_path) as raw_img:
         base = ImageOps.exif_transpose(raw_img).convert("RGB")
 
@@ -300,25 +300,36 @@ def prepare_mark_check_views_jpeg_bytes(image_path: Path, max_side: int = 1400) 
             ImageOps.autocontrast(base.rotate(-50, expand=True, fillcolor=(255, 255, 255)), cutoff=1)
         ).enhance(1.5)
 
+        thumb = base.copy()
+        thumb.thumbnail((600, 600))
+        tw, th = thumb.size
+        px = thumb.load()
+        red_ink_px = 0
+        blue_ink_px = 0
+        if px is not None:
+            for y in range(int(th * 0.15), int(th * 0.85)):
+                for x in range(int(tw * 0.15), int(tw * 0.85)):
+                    r0, g0, b0 = px[x, y]
+                    if (r0 - g0) > 22 and g0 < 165 and (g0 - b0) < 35:
+                        red_ink_px += 1
+                    if (b0 - r0) > 25 and r0 < 145:
+                        blue_ink_px += 1
+
         r, g, b = base.split()
-        blue_diff = ImageChops.subtract(b, r).point(lambda v: max(0, 255 - max(0, v - 8) * 8))
-        blue_rot50 = blue_diff.convert("RGB").rotate(-50, expand=True, fillcolor=(255, 255, 255))
-
-        g_dark = g.point(lambda v: 255 if v < 175 else 0)
-        red_ink = ImageChops.subtract(r, g).point(lambda v: min(255, max(0, v - 16) * 10))
-        red_diff = ImageChops.darker(red_ink, g_dark).point(lambda v: 255 - v)
-        red_rot65 = red_diff.convert("RGB").rotate(-65, expand=True, fillcolor=(255, 255, 255))
-
-        rot90 = ImageEnhance.Sharpness(
-            ImageOps.autocontrast(base.rotate(-90, expand=True, fillcolor=(255, 255, 255)), cutoff=1)
-        ).enhance(1.5)
+        if red_ink_px >= 150 and red_ink_px >= blue_ink_px:
+            g_dark = g.point(lambda v: 255 if v < 175 else 0)
+            not_yellow = ImageChops.subtract(g, b).point(lambda v: 255 if v < 40 else 0)
+            red_ink = ImageChops.subtract(r, g).point(lambda v: min(255, max(0, v - 16) * 10))
+            red_diff = ImageChops.darker(ImageChops.darker(red_ink, g_dark), not_yellow).point(lambda v: 255 - v)
+            ink_rot = red_diff.convert("RGB").rotate(-65, expand=True, fillcolor=(255, 255, 255))
+        else:
+            blue_diff = ImageChops.subtract(b, r).point(lambda v: max(0, 255 - max(0, v - 8) * 8))
+            ink_rot = blue_diff.convert("RGB").rotate(-50, expand=True, fillcolor=(255, 255, 255))
 
         return [
             _encode_jpeg_bytes(normal, max_side=max_side),
             _encode_jpeg_bytes(rot50, max_side=max_side),
-            _encode_jpeg_bytes(blue_rot50, max_side=max_side),
-            _encode_jpeg_bytes(red_rot65, max_side=max_side),
-            _encode_jpeg_bytes(rot90, max_side=max_side),
+            _encode_jpeg_bytes(ink_rot, max_side=max_side),
         ]
 
 
@@ -661,16 +672,14 @@ _ANULADO_MARK_CHECK_SCHEMA = {
     "required": ["manuscritos_visibles", "texto_marca_anulado", "tiene_marca_anulado"],
 }
 
-_ANULADO_MARK_CHECK_PROMPT = """Se muestran 5 vistas del MISMO formulario para detectar palabras escritas a mano:
+_ANULADO_MARK_CHECK_PROMPT = """Se muestran 3 vistas del MISMO formulario para detectar palabras escritas a mano:
 - Imagen 1: vista normal con contraste realzado.
 - Imagen 2: vista rotada 50 grados para enderezar palabras escritas en diagonal.
-- Imagen 3: filtro de tinta azul rotada 50 grados que borra la impresion negra y naranja y deja unicamente los trazos de lapicero azul.
-- Imagen 4: filtro de tinta roja/fucsia/rosada rotada 65 grados que borra la impresion negra/azul y la marca de agua y deja unicamente los trazos de lapicero rojo, fucsia o rosado.
-- Imagen 5: vista rotada 90 grados para enderezar palabras escritas en vertical de abajo hacia arriba.
+- Imagen 3: filtro de tinta de lapicero (azul o roja/fucsia) rotada que borra la impresion negra y la marca de agua y deja unicamente los trazos escritos a mano.
 
-Inspecciona EXCLUSIVAMENTE estas 5 vistas buscando si sobre el formulario o papel fisico aparece escrita a mano (de cualquier forma: sola o dentro de una frase como "Anular porque no imprimio" o "Para anular", en letra imprenta o CURSIVA, trazo fino o grueso, horizontal, vertical o diagonal, incluso escrita DIRECTAMENTE ENCIMA del texto impreso como F.V, F.S, Frm, ID.TRA, TER, loteria o columnas de apuestas) o sellada la palabra ANULADO, ANULADA, ANULADOS, ANULAR o ANULACION.
+Inspecciona EXCLUSIVAMENTE estas 3 vistas (especialmente la Imagen 3) buscando si sobre el formulario o papel fisico aparece escrita a mano (de cualquier forma: sola o dentro de una frase como "Anular porque no imprimio" o "Para anular", en letra imprenta o CURSIVA, trazo fino o grueso, horizontal, vertical o diagonal, incluso escrita DIRECTAMENTE ENCIMA del texto impreso como F.V, F.S, Frm, ID.TRA, TER, loteria o columnas de apuestas) o sellada la palabra ANULADO, ANULADA, ANULADOS, ANULAR o ANULACION.
 
-Revisa con especial atencion toda el area del papel (parte superior, parte media, parte inferior y copias repetidas), porque muchas veces escriben "Anulado" o "Anular" en cursiva rapida atravesando lineas impresas con tinta azul, roja, fucsia o negra.
+Revisa con especial atencion la Imagen 3 y toda el area del papel (parte superior, parte media, parte inferior y copias repetidas), porque muchas veces escriben "Anulado" o "Anular" en cursiva rapida atravesando lineas impresas con tinta azul, roja, fucsia o negra.
 Primero transcribe en `manuscritos_visibles` todos los textos manuscritos o rayones con letras que observes sobre la colilla, luego llena `texto_marca_anulado` con la palabra encontrada (o "" si realmente no hay ninguna) y responde `tiene_marca_anulado`."""
 
 

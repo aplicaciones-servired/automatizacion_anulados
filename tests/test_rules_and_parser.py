@@ -675,7 +675,7 @@ class VisionFailoverTests(unittest.TestCase):
                 batch = extract_batch_with_gemini(img_path, "", api_key="test-key", model="gemini-4-hydrogen")
             self.assertEqual(mock_post.call_count, 2)
             pass2_input = mock_post.call_args_list[1].kwargs["json"]["input"]
-            self.assertEqual(sum(1 for part in pass2_input if part.get("type") == "image"), 5)
+            self.assertEqual(sum(1 for part in pass2_input if part.get("type") == "image"), 3)
             self.assertEqual(len(batch.formularios), 1)
             self.assertTrue(batch.formularios[0].tiene_marca_anulado)
 
@@ -742,6 +742,36 @@ class VisionFailoverTests(unittest.TestCase):
                 fallback_batch = extract_batch_with_gemini(img_path, "", api_key="test-key", model="gemini-4-hydrogen")
             self.assertEqual(mock_post_err.call_count, 11)
             self.assertFalse(fallback_batch.formularios[0].tiene_marca_anulado)
+
+    def test_prepare_mark_check_views_selects_red_or_blue_ink_filter(self) -> None:
+        import io
+        from PIL import ImageDraw
+        from src.extraction.vision import prepare_mark_check_views_jpeg_bytes
+
+        with tempfile.TemporaryDirectory() as tmp:
+            red_path = Path(tmp) / "red.jpg"
+            red_img = Image.new("RGB", (400, 400), color=(240, 240, 240))
+            d_red = ImageDraw.Draw(red_img)
+            d_red.rectangle([120, 140, 280, 175], fill=(150, 50, 75))
+            red_img.save(red_path)
+
+            red_views = prepare_mark_check_views_jpeg_bytes(red_path)
+            self.assertEqual(len(red_views), 3)
+            ink_red = Image.open(io.BytesIO(red_views[2])).convert("L")
+            dark_red_px = sum(1 for v in ink_red.getdata() if v < 120)
+            self.assertGreater(dark_red_px, 200)
+
+            blue_path = Path(tmp) / "blue.jpg"
+            blue_img = Image.new("RGB", (400, 400), color=(240, 240, 240))
+            d_blue = ImageDraw.Draw(blue_img)
+            d_blue.rectangle([120, 140, 280, 175], fill=(40, 60, 180))
+            blue_img.save(blue_path)
+
+            blue_views = prepare_mark_check_views_jpeg_bytes(blue_path)
+            self.assertEqual(len(blue_views), 3)
+            ink_blue = Image.open(io.BytesIO(blue_views[2])).convert("L")
+            dark_blue_px = sum(1 for v in ink_blue.getdata() if v < 120)
+            self.assertGreater(dark_blue_px, 200)
 
 
 class NonAnnulmentIgnoreTests(unittest.TestCase):
