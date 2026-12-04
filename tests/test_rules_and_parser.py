@@ -2602,6 +2602,104 @@ class QuincenazoDomingueroAndSerie100200Tests(unittest.TestCase):
             )
             self.assertIsNone(storage.find_ignore_pattern("Saludos buenos dias, quincenazo 1000633507833", "39628"))
 
+    def test_duplicate_printed_series_collapses_into_single_mal_impreso_serie_duplicada(self) -> None:
+        from src.extraction.vision import _normalize_batch
+
+        dup_batch = _normalize_batch(
+            {
+                "es_anulacion": True,
+                "explicacion": "Salio 2 veces la misma serie G1S0005252290",
+                "formularios": [
+                    {
+                        "serie": "G1S",
+                        "numero": "0005252290",
+                        "serie_impresa_en_tiquete": True,
+                        "tiene_marca_agua_gane": True,
+                        "motivo": "BIEN IMPRESO",
+                        "nota": "Otros",
+                        "observaciones": "SALIO 2 VECES LA MISMA SERIE",
+                        "valor_foto": 3000,
+                        "cedula_foto": "1112465495",
+                        "punto_venta_foto": "Punto Suerte",
+                        "confianza": 0.92,
+                        "tiene_marca_anulado": False,
+                    },
+                    {
+                        "serie": "G1S",
+                        "numero": "0005252290",
+                        "serie_impresa_en_tiquete": True,
+                        "tiene_marca_agua_gane": True,
+                        "motivo": "BIEN IMPRESO",
+                        "nota": "Otros",
+                        "observaciones": "SALIO 2 VECES LA MISMA SERIE",
+                        "valor_foto": 3000,
+                        "cedula_foto": "1112465495",
+                        "punto_venta_foto": "Punto Suerte",
+                        "confianza": 0.95,
+                        "tiene_marca_anulado": True,
+                    },
+                ],
+            },
+            motor="gemini:test",
+        )
+        self.assertEqual(len(dup_batch.formularios), 1)
+        merged = dup_batch.formularios[0]
+        self.assertEqual(merged.serie, "G1S")
+        self.assertEqual(merged.numero, "0005252290")
+        self.assertEqual(merged.motivo, "MAL IMPRESO")
+        self.assertEqual(merged.nota, "Serie duplicada")
+        self.assertTrue(merged.tiene_marca_anulado)
+
+        lookup = LookupResult(
+            found=True,
+            can_annul=True,
+            zona="39628",
+            serie="G1S",
+            numero="0005252290",
+            serie_completa="G1S0005252290",
+            valor=3000.0,
+            fecha_sorteo="04/12/2026",
+            hora_final="22:00:00",
+        )
+        validation = validate_ticket_for_annulment(
+            merged,
+            lookup,
+            zona="39628",
+            now=datetime(2026, 12, 4, 16, 0, 0),
+        )
+        self.assertTrue(validation.ok)
+        self.assertEqual(validation.motivo, "MAL IMPRESO")
+        self.assertEqual(validation.nota, "Serie duplicada")
+
+        # Un solo objeto con frase explícita en mensaje/observaciones también se reclasifica
+        single_override = _normalize_batch(
+            {
+                "es_anulacion": True,
+                "explicacion": "Tiquete nítido de 3000",
+                "formularios": [
+                    {
+                        "serie": "G1S",
+                        "numero": "0005252290",
+                        "serie_impresa_en_tiquete": True,
+                        "tiene_marca_agua_gane": True,
+                        "motivo": "BIEN IMPRESO",
+                        "nota": "Error en el valor del formulario",
+                        "observaciones": "",
+                        "valor_foto": 3000,
+                        "confianza": 0.95,
+                        "tiene_marca_anulado": True,
+                    }
+                ],
+            },
+            motor="gemini:test",
+            message_text="Por favor anular salio 2 veces la misma serie",
+        )
+        self.assertEqual(len(single_override.formularios), 1)
+        self.assertEqual(single_override.formularios[0].motivo, "MAL IMPRESO")
+        self.assertEqual(single_override.formularios[0].nota, "Serie duplicada")
+
+        self.assertEqual(infer_motivo_nota_from_text("salio 2 veces la misma serie"), ("MAL IMPRESO", "Serie duplicada"))
+
 
 class AlertScheduleAndConfigTests(unittest.TestCase):
     def test_primary_schedule_boundaries_mon_to_sat_and_sunday(self) -> None:

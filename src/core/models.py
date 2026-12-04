@@ -34,6 +34,7 @@ VALID_NOTAS: tuple[str, ...] = (
     "Formulario impreso en papel blanco",
     "Impresion incompleta (termino de rollo)",
     "Serie ilegible",
+    "Serie duplicada",
     "Informacion remontada",
     "Informacion incompleta",
     "No imprimio la serie",

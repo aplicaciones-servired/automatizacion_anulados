@@ -9,6 +9,7 @@ import json
 import logging
 import re
 import time
+import unicodedata
 from pathlib import Path
 
 import requests
@@ -101,7 +102,7 @@ _ITEM_SCHEMA = {
             "description": (
                 "Exactamente una de estas causales: Error en el valor del formulario | Error en el numero de serie | "
                 "Error en la loteria | Formulario impreso en papel blanco | Impresion incompleta (termino de rollo) | "
-                "Serie ilegible | Informacion remontada | Informacion incompleta | No imprimio la serie | "
+                "Serie ilegible | Serie duplicada | Informacion remontada | Informacion incompleta | No imprimio la serie | "
                 "Formulario no llego fisico | Formulario cortado o danado | Impreso en lapiz | Otros"
             ),
         },
@@ -219,6 +220,7 @@ Reglas de lectura de la foto:
    - En notas manuscritas (`NO IMPRESO`): la asesora escribe `Id: G1S-0004957196`, `G1M-0005309967`, `2000238463620`, `1000633507833`, etc. En letra manuscrita `G` puede parecer `6` y `1` puede parecer trazado inclinado o `I`; los prefijos validos de `serie` son UNICAMENTE `G1S`, `G1M`, `100` o `200` seguidos de 10 digitos.
    - **MULTIPLES FORMULARIOS EN UNA FOTO**: Si en la misma foto hay varios formularios independientes (por ejemplo 2, 4, 6 o mas colillas completas acomodadas en cuadricula o fila, como lotes de Quincenazos o Domingueros, incluso con "ANULADO" rayado encima), devuelve **un objeto en `formularios` por cada colilla visible**, leyendo el `Id:100...` / `Id:200...` / `ID:` de cada una, su `valor_foto` individual (ej. `Tot$4000`/`QZO 4000` -> `4000`, `Tot$2000`/`4DM 2000` -> `2000`, `valor 2400` -> `2400`, `5.000 c/u` -> `5000`), `cedula_foto`, `motivo`, `nota` y `observaciones`. Si en algun tiquete particular el rayado tapa un digito del `Id:` o el precio, pon `confianza` menor a 0.50 SOLO en ese tiquete y lee con normalidad los demas tiquetes nítidos.
    - **UN SOLO FORMULARIO CORTADO O PARTIDO EN DOS PEDAZOS**: Cuando se acaba el rollo o el tiquete se rompe/corta en dos mitades puestas una debajo o al lado de la otra (por ejemplo, la parte superior con `V:`, `ID: G1S/G1M/100/200`, `F.V:`, `ID.TRA:` y la parte inferior con `Frm: MYS...`, `TER:`, las apuestas, `Total$...`, sin un segundo `ID:` de serie propio), **NO son dos formularios sino UNO SOLO**. Devuelve un único objeto en `formularios` combinando los datos de ambas mitades (la serie/número de la parte superior junto con el valor, lotería y la marca `ANULADO`/`ANULAR` que aparezca en cualquiera de las dos partes o cruzando el corte). Solo devuelve 2 o más elementos cuando existan 2 o más colillas independientes con su propio encabezado o nota manuscrita independiente.
+   - **MISMA SERIE IMPRESA DOS VECES (SERIE DUPLICADA)**: Si la impresora imprimió dos veces el MISMO formulario con exactamente el MISMO `ID:` / `SER:` (ej. arriba y abajo dice el mismo `ID: G1S0005252290`), o si la nota/mensaje dice `"salio 2 veces"`, `"salio dos veces"`, `"misma serie"`, `"serie duplicada"` o `"imprimio doble"`, **NO devuelvas 2 objetos con la misma serie y número**: devuelve **UN ÚNICO objeto** en `formularios` y clasifícalo obligatoriamente como `motivo = "MAL IMPRESO"` y `nota = "Serie duplicada"`.
 2. Lee con total precision el **precio/valor TOTAL** (`Total$8,000` -> `8000`, `TOTAL $9,000` -> `9000`, `Tot$4000` / `QZO 4000` -> `4000`, `Tot$2000` / `4DM 2000` -> `2000`, `valor 2400` -> `2400`, `Total$1,680` -> `1680`, `valor: $ 2380` -> `2380`, `Valor: 5.000 c/u` -> `5000`) y la cedula (`V:700534187`, `V:1002987941`, `V:1032386540`, `1.059.238.467`, `CC 1243138673`, etc.), ya que el sistema validara que serie y precio coincidan exactamente antes de anular. **CRITICO sobre `Total$`**: usa siempre la cifra de `Total$` / `TOTAL $` (confirmando `Sub$ + Iva$ = Total$`), incluso cuando este encerrada en un circulo o subrayada con lapicero; **NUNCA** sumes solo las filas de `Valor` de los juegos (`500+500+500+500=2000`) ignorando que el formulario juega en varias loterias (por ejemplo `VALLE-MANIZ-CHNOC-CAFNO`, donde 4 loterias × $2.000 = `Total$8,000`).
 3. Clasifica `motivo` y `nota` combinando la foto (incluyendo anotaciones manuscritas **horizontales o verticales en los bordes**, como `"Imprimio en blanco"`) y el texto del mensaje:
    - Primero evalúa `serie_impresa_en_tiquete` y `tiene_marca_agua_gane`:
@@ -229,6 +231,8 @@ Reglas de lectura de la foto:
      - **CRITICO — si `serie_impresa_en_tiquete = true` y SÍ tiene marca de agua oficial (`tiene_marca_agua_gane = true`)**: **NUNCA** uses `NO IMPRESO` ni `No imprimio la serie`, aunque la asesora escriba a mano `"No imprimio"`, `"No imprimio la loteria"` o `"No imprimio el total"`. Clasifícalo como `MAL IMPRESO` con causal `Informacion incompleta` (o `Informacion remontada` si las líneas impresas están montadas/aplastadas entre sí, o `Impresion incompleta (termino de rollo)` si indican fin de rollo).
    - Si mencionan que se **acabo** o **termino** el rollo (`termino rollo`, `acabo el rollo`, papel cortado/incompleto al imprimir):
      motivo = `MAL IMPRESO`, nota = `Impresion incompleta (termino de rollo)`.
+   - Si imprimió la **misma serie dos veces** / duplicada (`salio 2 veces`, `salio dos veces`, `misma serie`, `serie duplicada`, `imprimio doble`, o aparecen dos impresiones en la foto con exactamente el mismo `ID:`):
+     usa **SIEMPRE** `motivo = MAL IMPRESO` y `nota = Serie duplicada` (NUNCA `BIEN IMPRESO`, aunque cada copia se vea nítida y su valor sea menor a `$6.000`).
    - Si la impresion esta corrida/montada/superpuesta encima de otro texto:
      motivo = `MAL IMPRESO`, nota = `Informacion remontada`.
    - Si falta informacion o salio borrosa/incompleta sin ser fin de rollo:
@@ -374,7 +378,42 @@ def _extract_interaction_text(data: dict) -> str:
     raise RuntimeError(f"Respuesta inesperada de Gemini Interactions API: {json.dumps(data)[:500]}")
 
 
-def _normalize_item(raw: dict, *, es_anulacion: bool, explicacion: str, motor: str) -> ExtractedTicket:
+_DUPLICATE_SERIES_PHRASES: tuple[str, ...] = (
+    "serie duplicada",
+    "misma serie",
+    "serie repetida",
+    "repetida la serie",
+    "salio 2 veces",
+    "salio dos veces",
+    "imprimio 2 veces",
+    "imprimio dos veces",
+    "imprimio doble",
+    "doble impresion",
+    "salio doble",
+)
+
+
+def _strip_accents_lower(text: str) -> str:
+    nfd = unicodedata.normalize("NFD", (text or "").lower())
+    return " ".join("".join(ch for ch in nfd if unicodedata.category(ch) != "Mn").split())
+
+
+def _has_duplicate_series_phrase(text: str) -> bool:
+    """Detecta frases explícitas de serie duplicada / impresa dos veces."""
+    low = _strip_accents_lower(text)
+    if not low:
+        return False
+    return any(phrase in low for phrase in _DUPLICATE_SERIES_PHRASES)
+
+
+def _normalize_item(
+    raw: dict,
+    *,
+    es_anulacion: bool,
+    explicacion: str,
+    motor: str,
+    message_text: str = "",
+) -> ExtractedTicket:
     serie_raw = (raw.get("serie") or "").strip().upper().replace("-", "")
     serie = _SERIE_ALIASES.get(serie_raw, serie_raw)
     if serie not in VALID_SERIES:
@@ -429,6 +468,12 @@ def _normalize_item(raw: dict, *, es_anulacion: bool, explicacion: str, motor: s
         if tiene_marca_agua_gane is False or explicit_white_text:
             motivo = "EN BLANCO"
             nota = "Formulario impreso en papel blanco"
+
+    if motivo not in {"NO IMPRESO", "EN BLANCO", "PROMOCIONAL"} and _has_duplicate_series_phrase(
+        f"{obs} {explicacion} {message_text}"
+    ):
+        motivo = "MAL IMPRESO"
+        nota = "Serie duplicada"
 
     return ExtractedTicket(
         es_anulacion=es_anulacion,
@@ -547,7 +592,64 @@ def _merge_split_ticket_fragments(
     return [merged]
 
 
-def _normalize_batch(raw: dict, motor: str) -> ExtractedBatch:
+def _deduplicate_same_series_items(items: list[ExtractedTicket]) -> list[ExtractedTicket]:
+    """Fusiona copias repetidas con exactamente la misma `serie` y `numero` como un solo `MAL IMPRESO / Serie duplicada`."""
+    if len(items) < 2:
+        return items
+
+    grouped: dict[tuple[str, str], list[ExtractedTicket]] = {}
+    for item in items:
+        if item.serie and item.numero:
+            grouped.setdefault((item.serie, item.numero), []).append(item)
+
+    if not any(len(group) > 1 for group in grouped.values()):
+        return items
+
+    result: list[ExtractedTicket] = []
+    seen_keys: set[tuple[str, str]] = set()
+    for item in items:
+        if not (item.serie and item.numero):
+            result.append(item)
+            continue
+        key = (item.serie, item.numero)
+        if key in seen_keys:
+            continue
+        seen_keys.add(key)
+        group = grouped[key]
+        if len(group) == 1:
+            result.append(item)
+            continue
+
+        first = group[0]
+        obs = next((i.observaciones for i in group if i.observaciones), "") or "SERIE DUPLICADA"
+        motivo_final = first.motivo if first.motivo == "EN BLANCO" else "MAL IMPRESO"
+        nota_final = first.nota if first.motivo == "EN BLANCO" and first.nota else "Serie duplicada"
+        merged = first.model_copy(
+            update={
+                "tiene_marca_anulado": any(i.tiene_marca_anulado for i in group),
+                "valor_foto": next((i.valor_foto for i in group if i.valor_foto is not None), None),
+                "cedula_foto": next((i.cedula_foto for i in group if i.cedula_foto), None),
+                "loteria_foto": next((i.loteria_foto for i in group if i.loteria_foto), None),
+                "punto_venta_foto": next((i.punto_venta_foto for i in group if i.punto_venta_foto), None),
+                "confianza": max(i.confianza for i in group),
+                "observaciones": obs,
+                "motivo": motivo_final,
+                "nota": nota_final,
+            }
+        )
+        logger.info(
+            "Copias con serie duplicada %s%s (%s veces) fusionadas en 1 registro [%s / %s].",
+            merged.serie,
+            merged.numero,
+            len(group),
+            merged.motivo,
+            merged.nota,
+        )
+        result.append(merged)
+    return result
+
+
+def _normalize_batch(raw: dict, motor: str, message_text: str = "") -> ExtractedBatch:
     es_anulacion = bool(raw.get("es_anulacion", True))
     explicacion = str(raw.get("explicacion") or "").strip()
     raw_items = raw.get("formularios")
@@ -561,10 +663,17 @@ def _normalize_batch(raw: dict, motor: str) -> ExtractedBatch:
 
     dict_raw_items = [item for item in raw_items if isinstance(item, dict)]
     items = [
-        _normalize_item(item, es_anulacion=es_anulacion, explicacion=explicacion, motor=motor)
+        _normalize_item(
+            item,
+            es_anulacion=es_anulacion,
+            explicacion=explicacion,
+            motor=motor,
+            message_text=message_text,
+        )
         for item in dict_raw_items
     ]
     items = _merge_split_ticket_fragments(items, dict_raw_items, explicacion)
+    items = _deduplicate_same_series_items(items)
     return ExtractedBatch(
         es_anulacion=es_anulacion,
         explicacion=explicacion,
@@ -836,7 +945,7 @@ def extract_batch_with_gemini(
                 _MODEL_COOLDOWN_UNTIL.pop(candidate_model, None)
                 raw_text = _extract_interaction_text(resp.json())
                 parsed = json.loads(raw_text)
-                batch = _normalize_batch(parsed, motor=f"gemini:{candidate_model}")
+                batch = _normalize_batch(parsed, motor=f"gemini:{candidate_model}", message_text=message_text)
                 if (
                     verify_unmarked
                     and batch.es_anulacion
@@ -946,6 +1055,8 @@ def infer_motivo_nota_from_text(combined_text: str) -> tuple[str | None, str | N
         return ("MAL IMPRESO", "Informacion remontada")
     if any(k in low for k in ("cortad", "dañad", "danad", "roto")):
         return ("MAL IMPRESO", "Formulario cortado o danado")
+    if _has_duplicate_series_phrase(combined_text):
+        return ("MAL IMPRESO", "Serie duplicada")
     if any(k in low for k in ("loteria", "lotería", "equivoc")):
         return ("BIEN IMPRESO", "Error en la loteria")
     if "valor" in low:

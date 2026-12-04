@@ -28,6 +28,7 @@ export const VALID_NOTAS: readonly string[] = [
   "Error en la loteria",
   "Formulario impreso en papel blanco",
   "Serie ilegible",
+  "Serie duplicada",
   "Formulario cortado o danado",
   "Formulario no llego fisico",
   "Impreso en lapiz",
