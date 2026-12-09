@@ -8,8 +8,25 @@ const qrcode = require('qrcode-terminal');
 const { Client, LocalAuth } = require('whatsapp-web.js');
 const { createDashboardServer } = require('./dashboard');
 const { PendingPhotoBuffer, isLikelyBotReply } = require('./followup');
+const { ConnectionWatchdog, isRecoverableDisconnect } = require('./watchdog');
 
 const ROOT_DIR = path.resolve(__dirname, '..');
+
+function cleanWwebjsWebCache(dirs) {
+  let removed = 0;
+  for (const baseDir of dirs) {
+    if (!baseDir) continue;
+    const cachePath = path.join(baseDir, '.wwebjs_cache');
+    if (!fs.existsSync(cachePath)) continue;
+    try {
+      fs.rmSync(cachePath, { recursive: true, force: true });
+      removed += 1;
+    } catch {
+      // ignore
+    }
+  }
+  return removed;
+}
 
 function normalizeGroupName(name) {
   return String(name || '').trim().replace(/\s+/g, ' ').toLowerCase();
@@ -290,6 +307,8 @@ async function main() {
   let shuttingDown = false;
   let activeClient = null;
   let monitoredChatEntries = [];
+  let clientGeneration = 0;
+  let restartingPromise = null;
 
   const botState = {
     status: 'starting',
@@ -607,8 +626,34 @@ async function main() {
   }
 
   const headless = process.env.WWEBJS_HEADLESS !== 'false';
+  const startTimeoutMs = Math.max(15, Number(process.env.WA_START_TIMEOUT_SEC || 120)) * 1000;
+  const authReadyTimeoutMs = Math.max(15, Number(process.env.WA_AUTH_READY_TIMEOUT_SEC || 90)) * 1000;
+  const baseReconnectDelayMs = Math.max(5, Number(process.env.WA_RECONNECT_BASE_SEC || 15)) * 1000;
+
+  const watchdog = new ConnectionWatchdog({
+    startTimeoutMs,
+    authReadyTimeoutMs,
+    baseReconnectDelayMs,
+    onTriggerRestart: ({ reason, attempt, clearWebCache }) => {
+      if (shuttingDown) return;
+      logWarn(
+        `Auto-recuperación WhatsApp disparada (motivo=${reason}, intento=${attempt}${clearWebCache ? ', limpiando .wwebjs_cache' : ''})...`
+      );
+      if (clearWebCache) {
+        const cleaned = cleanWwebjsWebCache([ROOT_DIR, __dirname]);
+        if (cleaned > 0) {
+          logInfo(`Caché web .wwebjs_cache limpiado (${cleaned} ruta(s)); sesión emparejada conservada.`);
+        }
+      }
+      void restartWhatsAppClient(false).catch((err) => {
+        logError(`Error en auto-recuperación de WhatsApp: ${err.message}`);
+      });
+    },
+  });
 
   function createAndStartWhatsAppClient() {
+    const gen = ++clientGeneration;
+    let lastLoadingBucket = -1;
     botState.status = 'starting';
     botState.qr_raw = '';
     botState.last_error = '';
@@ -638,6 +683,8 @@ async function main() {
     activeClient = client;
 
     client.on('qr', (qr) => {
+      if (gen !== clientGeneration || shuttingDown) return;
+      watchdog.markQr();
       botState.status = 'qr';
       botState.qr_raw = qr;
       botState.qr_updated_at = new Date().toISOString();
@@ -648,15 +695,36 @@ async function main() {
       qrcode.generate(qr, { small: true });
     });
 
+    client.on('loading_screen', (percent, message) => {
+      if (gen !== clientGeneration || shuttingDown) return;
+      const pct = Number(percent) || 0;
+      const bucket = pct >= 99 ? 100 : Math.floor(pct / 25) * 25;
+      if (bucket !== lastLoadingBucket) {
+        lastLoadingBucket = bucket;
+        logInfo(`Cargando WhatsApp Web (${pct}%)${message ? `: ${message}` : ''}`);
+      }
+    });
+
+    client.on('change_state', (state) => {
+      if (gen !== clientGeneration || shuttingDown) return;
+      logInfo(`Estado interno WhatsApp Web: ${state}`);
+    });
+
     client.on('authenticated', () => {
+      if (gen !== clientGeneration || shuttingDown) return;
       botState.status = 'authenticated';
       botState.qr_raw = '';
       botState.last_error = '';
-      logInfo('Sesión de WhatsApp autenticada correctamente.');
+      logInfo(
+        `Sesión de WhatsApp autenticada; esperando señal ready (watchdog ${Math.round(authReadyTimeoutMs / 1000)}s)...`
+      );
+      watchdog.armAuthenticated();
       if (dashboard) dashboard.notifyStatus();
     });
 
     client.on('auth_failure', (msg) => {
+      if (gen !== clientGeneration || shuttingDown) return;
+      watchdog.cancel();
       botState.status = 'auth_failure';
       botState.last_error = String(msg || 'Fallo de autenticación');
       logError(`Fallo de autenticación WhatsApp: ${msg}`);
@@ -664,14 +732,26 @@ async function main() {
     });
 
     client.on('disconnected', (reason) => {
+      if (gen !== clientGeneration || shuttingDown) return;
       botState.status = 'disconnected';
       botState.qr_raw = '';
       botState.last_error = String(reason || '');
       logWarn(`WhatsApp desconectado: ${reason}`);
+      if (isRecoverableDisconnect(reason)) {
+        const delayMs = watchdog.scheduleReconnect(`disconnected:${reason || 'unknown'}`);
+        if (delayMs !== false) {
+          logWarn(`Reconexión automática programada en ${Math.round(delayMs / 1000)}s...`);
+        }
+      } else {
+        watchdog.cancel();
+        logError('Sesión cerrada desde el teléfono (LOGOUT). Escanea un nuevo QR desde el panel web.');
+      }
       if (dashboard) dashboard.notifyStatus();
     });
 
     client.on('ready', async () => {
+      if (gen !== clientGeneration || shuttingDown) return;
+      watchdog.markReady();
       botState.status = 'ready';
       botState.qr_raw = '';
       botState.last_error = '';
@@ -680,6 +760,7 @@ async function main() {
 
       try {
         const chats = await client.getChats();
+        if (gen !== clientGeneration || shuttingDown) return;
         monitoredChatEntries = [];
         for (const chat of chats) {
           if (!chat.isGroup) continue;
@@ -704,6 +785,7 @@ async function main() {
     });
 
     client.on('message_create', async (msg) => {
+      if (gen !== clientGeneration || shuttingDown) return;
       try {
         const isImage = Boolean(msg.hasMedia && msg.type === 'image');
         const rawBody = typeof msg.body === 'string' ? msg.body.trim() : '';
@@ -741,37 +823,73 @@ async function main() {
       }
     });
 
+    watchdog.armStarting();
     void client.initialize().catch((err) => {
+      if (gen !== clientGeneration || shuttingDown) return;
       botState.status = 'error';
       botState.last_error = err.message;
       logError(`Error inicializando cliente WhatsApp: ${err.message}`);
+      const delayMs = watchdog.scheduleReconnect('init_error');
+      if (delayMs !== false) {
+        logWarn(`Reintento automático de WhatsApp programado en ${Math.round(delayMs / 1000)}s...`);
+      }
       if (dashboard) dashboard.notifyStatus();
     });
   }
 
   async function restartWhatsAppClient(clearSession = false) {
-    logWarn(clearSession ? 'Cerrando sesión de WhatsApp para generar nuevo QR...' : 'Reiniciando cliente WhatsApp...');
-    const oldClient = activeClient;
-    activeClient = null;
-    if (oldClient) {
-      if (clearSession && botState.status === 'ready') {
-        try {
-          await oldClient.logout();
-        } catch (err) {
-          logWarn(`logout() devolvió aviso: ${err.message}`);
-        }
+    if (restartingPromise) {
+      if (!clearSession) {
+        return restartingPromise;
       }
       try {
-        await oldClient.destroy();
-      } catch (err) {
-        logWarn(`Error destruyendo cliente anterior: ${err.message}`);
+        await restartingPromise;
+      } catch {
+        // ignore previous restart error before clearing session
       }
     }
-    if (clearSession && fs.existsSync(config.wwebjs_auth_dir)) {
-      fs.rmSync(config.wwebjs_auth_dir, { recursive: true, force: true });
-      fs.mkdirSync(config.wwebjs_auth_dir, { recursive: true });
+
+    restartingPromise = (async () => {
+      watchdog.cancel();
+      clientGeneration += 1;
+      logWarn(
+        clearSession ? 'Cerrando sesión de WhatsApp para generar nuevo QR...' : 'Reiniciando cliente WhatsApp...'
+      );
+      const oldClient = activeClient;
+      activeClient = null;
+      if (oldClient) {
+        if (clearSession && botState.status === 'ready') {
+          try {
+            await oldClient.logout();
+          } catch (err) {
+            logWarn(`logout() devolvió aviso: ${err.message}`);
+          }
+        }
+        try {
+          await Promise.race([
+            oldClient.destroy(),
+            sleep(15_000).then(() => {
+              throw new Error('Timeout de 15s cerrando cliente Chromium anterior');
+            }),
+          ]);
+        } catch (err) {
+          logWarn(`Error destruyendo cliente anterior: ${err.message}`);
+        }
+      }
+      if (clearSession && fs.existsSync(config.wwebjs_auth_dir)) {
+        fs.rmSync(config.wwebjs_auth_dir, { recursive: true, force: true });
+        fs.mkdirSync(config.wwebjs_auth_dir, { recursive: true });
+      }
+      if (!shuttingDown) {
+        createAndStartWhatsAppClient();
+      }
+    })();
+
+    try {
+      await restartingPromise;
+    } finally {
+      restartingPromise = null;
     }
-    createAndStartWhatsAppClient();
   }
 
   dashboard = createDashboardServer({
@@ -880,6 +998,7 @@ async function main() {
   async function shutdown(signalName) {
     if (shuttingDown) return;
     shuttingDown = true;
+    watchdog.cancel();
     logInfo(`Recibida señal ${signalName}; cerrando puente...`);
     followupBuffer.clearAll();
     if (activeClient) {
