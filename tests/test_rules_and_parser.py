@@ -712,8 +712,8 @@ class VisionFailoverTests(unittest.TestCase):
             self.assertEqual(mock_post_two.call_count, 1)
             self.assertFalse(two_batch.formularios[0].tiene_marca_anulado)
 
-            # Cuando pasada 1 usa gemini-3.5-flash-lite y el no-lite de pasada 2 devuelve 503 (reintenta 1 vez),
-            # hace failover a gemini-3.5-flash-lite y confirma la marca
+            # Cuando pasada 1 usa gemini-3.5-flash-lite y el primer no-lite de pasada 2 devuelve 503 (reintenta 1 vez),
+            # escala al siguiente modelo no-lite (gemini-3.8-flash) antes de caer en lite y confirma la marca
             reset_gemini_model_cooldowns()
             resp_503 = MagicMock(status_code=503, text='{"error":{"code":"service_unavailable"}}')
             with (
@@ -727,7 +727,7 @@ class VisionFailoverTests(unittest.TestCase):
             self.assertEqual(mock_post_failover.call_count, 4)
             self.assertEqual(mock_post_failover.call_args_list[1].kwargs["json"]["model"], "gemini-4-hydrogen")
             self.assertEqual(mock_post_failover.call_args_list[2].kwargs["json"]["model"], "gemini-4-hydrogen")
-            self.assertEqual(mock_post_failover.call_args_list[3].kwargs["json"]["model"], "gemini-3.5-flash-lite")
+            self.assertEqual(mock_post_failover.call_args_list[3].kwargs["json"]["model"], "gemini-3.8-flash")
             self.assertTrue(failover_batch.formularios[0].tiene_marca_anulado)
 
             # Si todos los candidatos de pasada 2 fallan con 503 (2 intentos c/u), retorna tiene_marca_anulado=False
@@ -772,6 +772,128 @@ class VisionFailoverTests(unittest.TestCase):
             ink_blue = Image.open(io.BytesIO(blue_views[2])).convert("L")
             dark_blue_px = sum(1 for v in ink_blue.getdata() if v < 120)
             self.assertGreater(dark_blue_px, 200)
+
+    def test_messy_handwriting_anulado_variants_and_negative_guards(self) -> None:
+        from src.extraction.vision import _is_positive_anulado_mark_evidence, _verify_anulado_mark_with_gemini, has_anulado_mark_text
+
+        for ok_text in ("Anulad", "Anulo", "Anul.", "Anuldo", "Nulado", "Aunlado", "Anulación", "Para anul. error"):
+            self.assertTrue(has_anulado_mark_text(ok_text), msg=f"Debió aceptar: {ok_text}")
+            self.assertTrue(_is_positive_anulado_mark_evidence(ok_text), msg=f"Evidencia positiva falló: {ok_text}")
+
+        for bad_text in ("No tiene anulado", "Sin anulado", "No anular", "Alun", "Luna", "sin marca", ""):
+            self.assertFalse(_is_positive_anulado_mark_evidence(bad_text), msg=f"Debió rechazar: {bad_text}")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            img_path = Path(tmp) / "messy.jpg"
+            Image.new("RGB", (80, 80), color=(240, 240, 240)).save(img_path)
+
+            resp_handwritten_only = MagicMock(status_code=200)
+            resp_handwritten_only.json.return_value = {
+                "output_text": json.dumps(
+                    {
+                        "manuscritos_visibles": "Polo, 1030554, Anulad",
+                        "texto_marca_anulado": "",
+                        "tiene_marca_anulado": False,
+                    }
+                )
+            }
+            with patch("src.extraction.vision.requests.post", return_value=resp_handwritten_only):
+                ok, evidence = _verify_anulado_mark_with_gemini(
+                    img_path,
+                    api_key="test-key",
+                    preferred_model="gemini-3.5-flash-lite",
+                )
+            self.assertTrue(ok)
+            self.assertIn("Anulad", evidence)
+
+    def test_crop_ticket_region_zooms_ticket_on_dark_or_colored_desk_and_preserves_tight_frame(self) -> None:
+        from PIL import ImageDraw
+        from src.extraction.vision import _crop_ticket_region
+
+        # Caso 1: escritorio azul oscuro amplio con papel blanco centrado (~25% del área)
+        desk_img = Image.new("RGB", (600, 1000), color=(20, 45, 130))
+        ImageDraw.Draw(desk_img).rectangle([150, 220, 450, 740], fill=(242, 242, 242))
+        cropped = _crop_ticket_region(desk_img)
+        self.assertLess(cropped.size[0], 600)
+        self.assertLess(cropped.size[1], 1000)
+        self.assertGreaterEqual(cropped.size[0], 300)
+        self.assertGreaterEqual(cropped.size[1], 520)
+
+        # Caso 2: foto ya encuadrada al papel se conserva intacta
+        tight_img = Image.new("RGB", (400, 600), color=(242, 242, 242))
+        unchanged = _crop_ticket_region(tight_img)
+        self.assertEqual(unchanged.size, (400, 600))
+
+    def test_lite_low_confidence_or_incomplete_escalates_to_non_lite_model(self) -> None:
+        from src.extraction.vision import extract_batch_with_gemini
+
+        with tempfile.TemporaryDirectory() as tmp:
+            img_path = Path(tmp) / "messy_escalate.jpg"
+            Image.new("RGB", (200, 300), color=(240, 240, 240)).save(img_path)
+
+            lite_weak = MagicMock(status_code=200)
+            lite_weak.json.return_value = {
+                "output_text": json.dumps(
+                    {
+                        "es_anulacion": True,
+                        "explicacion": "Letra fea poco clara",
+                        "formularios": [
+                            {
+                                "serie": "G1S",
+                                "numero": "0005083322",
+                                "motivo": "BIEN IMPRESO",
+                                "nota": "",
+                                "observaciones": "",
+                                "valor_foto": 8000,
+                                "confianza": 0.55,
+                                "tiene_marca_anulado": True,
+                            }
+                        ],
+                    }
+                )
+            }
+            strong_clear = MagicMock(status_code=200)
+            strong_clear.json.return_value = {
+                "output_text": json.dumps(
+                    {
+                        "es_anulacion": True,
+                        "explicacion": "Error en el valor del formulario",
+                        "formularios": [
+                            {
+                                "serie": "G1S",
+                                "numero": "0005083322",
+                                "motivo": "BIEN IMPRESO",
+                                "nota": "Error en el valor del formulario",
+                                "observaciones": "ERROR EN EL VALOR",
+                                "valor_foto": 8000,
+                                "confianza": 0.92,
+                                "tiene_marca_anulado": True,
+                            }
+                        ],
+                    }
+                )
+            }
+
+            with patch("src.extraction.vision.requests.post", side_effect=[lite_weak, strong_clear]) as mock_post:
+                batch = extract_batch_with_gemini(img_path, "", api_key="test-key", model="gemini-3.5-flash-lite")
+
+            self.assertEqual(mock_post.call_count, 2)
+            self.assertEqual(mock_post.call_args_list[0].kwargs["json"]["model"], "gemini-3.5-flash-lite")
+            self.assertEqual(mock_post.call_args_list[1].kwargs["json"]["model"], "gemini-4-hydrogen")
+            self.assertEqual(batch.motor, "gemini:gemini-4-hydrogen")
+            self.assertEqual(batch.formularios[0].nota, "Error en el valor del formulario")
+            self.assertGreaterEqual(batch.formularios[0].confianza, 0.9)
+
+            # Si el modelo fuerte falla con 503, retorna la lectura lite sin lanzar excepción
+            reset_gemini_model_cooldowns()
+            resp_503 = MagicMock(status_code=503, text='{"error":{"code":"service_unavailable"}}')
+            with patch(
+                "src.extraction.vision.requests.post",
+                side_effect=[lite_weak, resp_503, resp_503, resp_503],
+            ):
+                safe_batch = extract_batch_with_gemini(img_path, "", api_key="test-key", model="gemini-3.5-flash-lite")
+            self.assertEqual(safe_batch.motor, "gemini:gemini-3.5-flash-lite")
+            self.assertEqual(safe_batch.formularios[0].serie, "G1S")
 
 
 class NonAnnulmentIgnoreTests(unittest.TestCase):

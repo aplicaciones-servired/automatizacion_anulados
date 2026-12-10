@@ -30,7 +30,10 @@ _TRANSIENT_STATUS_CODES = {429, 500, 502, 503, 504}
 _DAILY_QUOTA_COOLDOWN_SECONDS = 600.0
 _RPM_QUOTA_COOLDOWN_SECONDS = 45.0
 _MODEL_COOLDOWN_UNTIL: dict[str, float] = {}
-_ANULADO_MARK_RE = re.compile(r"ANUL(?:AD[OA]S?|AR|ACI[OÓ]N)", re.IGNORECASE)
+_ANULADO_MARK_RE = re.compile(
+    r"(?:\bANUL\.(?=\s|$|[,;:!])|\b(?:ANUL(?:AD[OA]?S?|D[OA]S?|AR(?:ON)?|AL[OA]|O|ACION)?|AUNLAD[OA]?S?|ANVLAD[OA]?S?|NULAD[OA]S?)\b)",
+    re.IGNORECASE,
+)
 _NEGATIVE_MARK_PHRASES = (
     "no se ve",
     "no aparece",
@@ -41,13 +44,19 @@ _NEGATIVE_MARK_PHRASES = (
     "no está escrita",
     "sin la palabra",
     "sin marca",
+    "sin anulado",
+    "sin anular",
+    "no anulado",
+    "no anular",
     "ausente",
 )
 
 
 def has_anulado_mark_text(text: str) -> bool:
-    """Retorna True si el texto contiene ANULADO/ANULADA/ANULADOS/ANULAR/ANULACIÓN."""
-    return bool(_ANULADO_MARK_RE.search(text or ""))
+    """Retorna True si el texto contiene ANULADO/ANULADA/ANULADOS/ANULAR/ANULACIÓN o abreviaciones manuscritas equivalentes."""
+    nfd = unicodedata.normalize("NFD", text or "")
+    stripped = "".join(ch for ch in nfd if unicodedata.category(ch) != "Mn")
+    return bool(_ANULADO_MARK_RE.search(stripped))
 
 
 def _is_positive_anulado_mark_evidence(text: str) -> bool:
@@ -55,9 +64,9 @@ def _is_positive_anulado_mark_evidence(text: str) -> bool:
     cleaned = " ".join((text or "").strip().split())
     if not cleaned:
         return False
-    low = cleaned.lower()
+    low = _strip_accents_lower(cleaned)
     if low in {"no", "sin", "ninguno", "ninguna", "n/a", "na"} or low.startswith(
-        ("no ", "no,", "no.", "sin ", "ningun ", "ningún ", "ninguna ", "n/a")
+        ("no ", "no,", "no.", "sin ", "ningun ", "ninguna ", "n/a")
     ):
         return False
     if any(phrase in low for phrase in _NEGATIVE_MARK_PHRASES):
@@ -242,9 +251,10 @@ Reglas de lectura de la foto:
    - Si mencionan promocional con otra causal especifica de la lista, usa motivo = `PROMOCIONAL` y esa nota.
    - Si el tiquete esta bien impreso (no Quincenazo/Dominguero) pero dicen que se equivocaron de loteria, de valor o de numero:
      motivo = `BIEN IMPRESO`, y nota = `Error en la loteria` o `Error en el valor del formulario` o `Error en el numero de serie` segun corresponda.
+   - **CALIGRAFÍA FEA O ABREVIATURAS MANUSCRITAS**: Interpreta abreviaciones o trazos feos de las asesoras: `"err val"` / `"error valor"` / `"val"` -> `Error en el valor del formulario`; `"err lot"` / `"lot equiv"` -> `Error en la loteria`; `"ter rollo"` / `"acabo rollo"` -> `Impresion incompleta (termino de rollo)`; `"no imp"` -> `No imprimio la serie` (o `Informacion incompleta` si la máquina sí imprimió la serie).
 4. Si un dato es dudoso o ilegible, o si el texto de WhatsApp indica una serie o un precio distinto al visible en la foto, NO lo inventes: pon `confianza` menor a 0.50 y explicalo en `explicacion`.
 5. Si en la foto (manuscrito) o en el texto de WhatsApp aparece el nombre o numero del punto de venta (ej. 'Portal Jamundi 2', 'Carbonero', 'Punto 88', 'Pto 27', 'Terranova 3'), escribelo tal cual en `punto_venta_foto` (sin incluir el nombre del vendedor ni la cedula). Si no aparece, deja cadena vacia.
-6. **MARCA OBLIGATORIA "ANULADO" / "ANULAR" EN LA FOTO (`texto_marca_anulado` y `tiene_marca_anulado`)**: Revisa con mucho cuidado toda la **imagen** —parte superior, parte media, parte inferior y copias repetidas— buscando letra **imprenta o CURSIVA, en trazo fino o grueso, escrita en sentido horizontal, vertical o diagonal, incluso escrita DIRECTAMENTE ENCIMA del texto impreso** (`F.V`, `F.S`, `Frm`, `ID.TRA`, `TER`, nombre de lotería o columnas de apuestas) con lapicero/marcador/lápiz o sello diciendo `ANULADO`, `ANULADA`, `ANULADOS`, `ANULAR` o `ANULACIÓN`. Cuenta **tanto si está escrita sola** como si aparece **dentro de una frase manuscrita en el papel** (por ejemplo `"Anular porque no imprimio"` o `"Para anular"`). Si un formulario está cortado o partido en dos pedazos y la palabra `ANULADO`/`ANULAR` aparece en cualquiera de sus mitades o cruzando el corte entre ambas, marca `tiene_marca_anulado = true` para ese formulario. Si hay varios formularios independientes en la misma foto, evalua cada uno (o si la palabra cruza claramente el grupo de tiquetes). Transcribe primero la palabra encontrada en `texto_marca_anulado` (o `""` si no está) y pon `tiene_marca_anulado = true` SOLO si alguna de esas palabras es visible fisicamente dentro de la foto; si no esta escrita sobre el formulario en la foto, pon `tiene_marca_anulado = false` aunque el texto del mensaje de WhatsApp diga "anular" o "anulado".
+6. **MARCA OBLIGATORIA "ANULADO" / "ANULAR" EN LA FOTO (`texto_marca_anulado` y `tiene_marca_anulado`)**: Revisa con mucho cuidado toda la **imagen** —parte superior, parte media, parte inferior y copias repetidas— buscando letra **imprenta o CURSIVA FEA/DEFORMADA, en trazo fino o grueso, escrita en sentido horizontal, vertical o diagonal, incluso escrita DIRECTAMENTE ENCIMA del texto impreso** (`F.V`, `F.S`, `Frm`, `ID.TRA`, `TER`, nombre de lotería o columnas de apuestas) con lapicero/marcador/lápiz o sello diciendo `ANULADO`, `ANULADA`, `ANULADOS`, `ANULAR`, `ANULACIÓN` o abreviado/deformado por letra rápida (`Anul.`, `Anulad`, `Anulo`, con la `A` como triángulo/`4`, `n/u/l` en ondas pegadas, `d/o` abiertos o `r` parecida a `v`). Cuenta **tanto si está escrita sola** como si aparece **dentro de una frase manuscrita en el papel** (por ejemplo `"Anular porque no imprimio"` o `"Para anular"`). Si el trazo intenta claramente escribir ANULADO/ANULAR aunque sea en letra fea o incompleta, marca `tiene_marca_anulado = true` (sigue siendo `false` si realmente NO existe ninguna palabra así en la foto). Si un formulario está cortado o partido en dos pedazos y la palabra `ANULADO`/`ANULAR` aparece en cualquiera de sus mitades o cruzando el corte entre ambas, marca `tiene_marca_anulado = true` para ese formulario. Si hay varios formularios independientes en la misma foto, evalua cada uno (o si la palabra cruza claramente el grupo de tiquetes). Transcribe primero la palabra encontrada en `texto_marca_anulado` (o `""` si no está) y pon `tiene_marca_anulado = true` SOLO si alguna de esas palabras es visible fisicamente dentro de la foto; si no esta escrita sobre el formulario en la foto, pon `tiene_marca_anulado = false` aunque el texto del mensaje de WhatsApp diga "anular" o "anulado".
 
 Responde unicamente con el JSON solicitado."""
 
@@ -294,17 +304,76 @@ def _encode_jpeg_bytes(img: Image.Image, max_side: int = 1400, quality: int = 90
     return buf.getvalue()
 
 
-def prepare_mark_check_views_jpeg_bytes(image_path: Path, max_side: int = 1400) -> list[bytes]:
-    """Genera 3 vistas adaptativas (normal, rotada 50° y filtro de tinta roja/fucsia o azul) para marcas difíciles."""
+def _crop_ticket_region(base: Image.Image) -> Image.Image:
+    """Recorta automáticamente el papel del tiquete eliminando escritorio/teclado cuando hay margen amplio."""
+    w, h = base.size
+    if w < 120 or h < 120:
+        return base
+    thumb = base.copy()
+    thumb.thumbnail((240, 240))
+    tw, th = thumb.size
+    if tw < 20 or th < 20:
+        return base
+    px = thumb.load()
+    if px is None:
+        return base
+
+    row_hits = [0] * th
+    col_hits = [0] * tw
+    for y in range(th):
+        for x in range(tw):
+            r, g, b = px[x, y]
+            lum = (r * 299 + g * 587 + b * 114) // 1000
+            if lum >= 135 and (max(r, g, b) - min(r, g, b)) <= 70:
+                row_hits[y] += 1
+                col_hits[x] += 1
+
+    ys = [y for y, c in enumerate(row_hits) if c >= tw * 0.14]
+    xs = [x for x, c in enumerate(col_hits) if c >= th * 0.14]
+    if not ys or not xs:
+        return base
+
+    x0 = max(0, int((xs[0] / tw - 0.06) * w))
+    x1 = min(w, int(((xs[-1] + 1) / tw + 0.06) * w))
+    y0 = max(0, int((ys[0] / th - 0.06) * h))
+    y1 = min(h, int(((ys[-1] + 1) / th + 0.06) * h))
+
+    crop_w = x1 - x0
+    crop_h = y1 - y0
+    if crop_w < w * 0.25 or crop_h < h * 0.25:
+        return base
+    area_ratio = (crop_w * crop_h) / float(w * h)
+    if area_ratio < 0.18 or area_ratio > 0.88:
+        return base
+    return base.crop((x0, y0, x1, y1))
+
+
+def prepare_focused_ticket_jpeg_bytes(image_path: Path, max_side: int = 2048) -> bytes:
+    """Recorta el tiquete (si hay fondo) y realza contraste/nitidez para descifrar letra manuscrita difícil."""
     with Image.open(image_path) as raw_img:
         base = ImageOps.exif_transpose(raw_img).convert("RGB")
+        focused = _crop_ticket_region(base)
+        focused = ImageEnhance.Contrast(ImageOps.autocontrast(focused, cutoff=1)).enhance(1.15)
+        focused = ImageEnhance.Sharpness(focused).enhance(1.7)
+        return _encode_jpeg_bytes(focused, max_side=max_side, quality=92)
 
-        normal = ImageEnhance.Sharpness(ImageOps.autocontrast(base, cutoff=1)).enhance(1.5)
+
+def prepare_mark_check_views_jpeg_bytes(image_path: Path, max_side: int = 1400) -> list[bytes]:
+    """Genera 3 vistas adaptativas recortadas al tiquete (normal, rotada 50° y filtro de tinta roja/fucsia o azul)."""
+    with Image.open(image_path) as raw_img:
+        base = ImageOps.exif_transpose(raw_img).convert("RGB")
+        focused = _crop_ticket_region(base)
+
+        normal = ImageEnhance.Sharpness(
+            ImageEnhance.Contrast(ImageOps.autocontrast(focused, cutoff=1)).enhance(1.15)
+        ).enhance(1.7)
         rot50 = ImageEnhance.Sharpness(
-            ImageOps.autocontrast(base.rotate(-50, expand=True, fillcolor=(255, 255, 255)), cutoff=1)
-        ).enhance(1.5)
+            ImageEnhance.Contrast(
+                ImageOps.autocontrast(focused.rotate(-50, expand=True, fillcolor=(255, 255, 255)), cutoff=1)
+            ).enhance(1.15)
+        ).enhance(1.7)
 
-        thumb = base.copy()
+        thumb = focused.copy()
         thumb.thumbnail((600, 600))
         tw, th = thumb.size
         px = thumb.load()
@@ -319,7 +388,7 @@ def prepare_mark_check_views_jpeg_bytes(image_path: Path, max_side: int = 1400) 
                     if (b0 - r0) > 25 and r0 < 145:
                         blue_ink_px += 1
 
-        r, g, b = base.split()
+        r, g, b = focused.split()
         if red_ink_px >= 150 and red_ink_px >= blue_ink_px:
             g_dark = g.point(lambda v: 255 if v < 175 else 0)
             not_yellow = ImageChops.subtract(g, b).point(lambda v: 255 if v < 40 else 0)
@@ -781,14 +850,14 @@ _ANULADO_MARK_CHECK_SCHEMA = {
     "required": ["manuscritos_visibles", "texto_marca_anulado", "tiene_marca_anulado"],
 }
 
-_ANULADO_MARK_CHECK_PROMPT = """Se muestran 3 vistas del MISMO formulario para detectar palabras escritas a mano:
-- Imagen 1: vista normal con contraste realzado.
+_ANULADO_MARK_CHECK_PROMPT = """Se muestran 3 vistas del MISMO formulario (recortado al papel) para detectar palabras escritas a mano:
+- Imagen 1: vista normal con contraste y nitidez realzados.
 - Imagen 2: vista rotada 50 grados para enderezar palabras escritas en diagonal.
 - Imagen 3: filtro de tinta de lapicero (azul o roja/fucsia) rotada que borra la impresion negra y la marca de agua y deja unicamente los trazos escritos a mano.
 
-Inspecciona EXCLUSIVAMENTE estas 3 vistas (especialmente la Imagen 3) buscando si sobre el formulario o papel fisico aparece escrita a mano (de cualquier forma: sola o dentro de una frase como "Anular porque no imprimio" o "Para anular", en letra imprenta o CURSIVA, trazo fino o grueso, horizontal, vertical o diagonal, incluso escrita DIRECTAMENTE ENCIMA del texto impreso como F.V, F.S, Frm, ID.TRA, TER, loteria o columnas de apuestas) o sellada la palabra ANULADO, ANULADA, ANULADOS, ANULAR o ANULACION.
+Inspecciona EXCLUSIVAMENTE estas 3 vistas (especialmente la Imagen 3) buscando si sobre el formulario o papel fisico aparece escrita a mano (de cualquier forma: sola o dentro de una frase como "Anular porque no imprimio" o "Para anular", en letra imprenta o CURSIVA FEA/DEFORMADA, trazo fino o grueso, horizontal, vertical o diagonal, incluso escrita DIRECTAMENTE ENCIMA del texto impreso como F.V, F.S, Frm, ID.TRA, TER, loteria o columnas de apuestas) o sellada la palabra ANULADO, ANULADA, ANULADOS, ANULAR o ANULACION, aunque falten letras finales o esten deformadas por letra rapida (`Anul.`, `Anulad`, `Anulo`, `A` como triangulo/`4`, `n/u/l` en ondas pegadas, `d/o` abiertos).
 
-Revisa con especial atencion la Imagen 3 y toda el area del papel (parte superior, parte media, parte inferior y copias repetidas), porque muchas veces escriben "Anulado" o "Anular" en cursiva rapida atravesando lineas impresas con tinta azul, roja, fucsia o negra.
+Revisa con especial atencion la Imagen 3 y toda el area del papel (parte superior, parte media, parte inferior y copias repetidas), porque muchas veces escriben "Anulado" o "Anular" en cursiva rapida o letra fea atravesando lineas impresas con tinta azul, roja, fucsia o negra.
 Primero transcribe en `manuscritos_visibles` todos los textos manuscritos o rayones con letras que observes sobre la colilla, luego llena `texto_marca_anulado` con la palabra encontrada (o "" si realmente no hay ninguna) y responde `tiene_marca_anulado`."""
 
 
@@ -798,20 +867,11 @@ def _verify_anulado_mark_with_gemini(
     api_key: str,
     preferred_model: str,
 ) -> tuple[bool, str]:
-    """Segunda verificación visual enfocada en trazos manuscritos finos cuando la pasada 1 no detecta marca."""
+    """Segunda verificación visual enfocada en trazos manuscritos finos o letra difícil cuando la pasada 1 no detecta marca."""
     ordered = _ordered_models_with_cooldown(preferred_model)
-    first_non_lite = next(
-        (m for m in ordered if "lite" not in m.lower() and m != preferred_model),
-        None,
-    )
-    candidates: list[str] = []
-    if first_non_lite:
-        candidates.append(first_non_lite)
-    if preferred_model and preferred_model not in candidates:
-        candidates.append(preferred_model)
-    for m in ordered:
-        if m not in candidates:
-            candidates.append(m)
+    non_lite = [m for m in ordered if "lite" not in m.lower()]
+    lite = [m for m in ordered if "lite" in m.lower()]
+    candidates = [*non_lite, *lite]
     if not candidates:
         return (False, "")
 
@@ -861,7 +921,11 @@ def _verify_anulado_mark_with_gemini(
                     return (False, "")
                 mark_text = str(parsed.get("texto_marca_anulado") or "").strip()
                 handwritten = str(parsed.get("manuscritos_visibles") or "").strip()
-                found = bool(parsed.get("tiene_marca_anulado", False)) or _is_positive_anulado_mark_evidence(mark_text)
+                found = (
+                    bool(parsed.get("tiene_marca_anulado", False))
+                    or _is_positive_anulado_mark_evidence(mark_text)
+                    or _is_positive_anulado_mark_evidence(handwritten)
+                )
                 evidence = mark_text or handwritten
                 return (found, evidence)
 
@@ -883,6 +947,134 @@ def _verify_anulado_mark_with_gemini(
             break
 
     return (False, "")
+
+
+def _needs_strong_model_escalation(batch: ExtractedBatch) -> bool:
+    """Retorna True si una lectura de modelo `lite` quedó incompleta o con baja confianza."""
+    if not batch.es_anulacion:
+        return False
+    if not batch.formularios:
+        return True
+    for item in batch.formularios:
+        if item.confianza < 0.75:
+            return True
+        if not item.serie or not item.numero or not item.motivo or not item.nota or item.valor_foto is None:
+            return True
+    return False
+
+
+def _score_extracted_batch(batch: ExtractedBatch) -> tuple[int, int, float]:
+    """Puntúa qué tan completa y confiable es una extracción para comparar lecturas entre modelos."""
+    if not batch.formularios:
+        return (0, 0, 0.0)
+    complete_items = sum(
+        1
+        for item in batch.formularios
+        if item.serie and item.numero and item.motivo and item.nota and item.valor_foto is not None
+    )
+    filled_fields = sum(
+        sum(
+            1
+            for flag in (
+                bool(item.serie),
+                bool(item.numero),
+                bool(item.motivo),
+                bool(item.nota),
+                item.valor_foto is not None,
+                bool(item.observaciones),
+                bool(item.tiene_marca_anulado),
+            )
+            if flag
+        )
+        for item in batch.formularios
+    )
+    avg_conf = sum(item.confianza for item in batch.formularios) / len(batch.formularios)
+    return (complete_items, filled_fields, avg_conf)
+
+
+def _escalate_batch_with_strong_model(
+    image_path: Path,
+    prompt: str,
+    *,
+    api_key: str,
+    current_model: str,
+    message_text: str,
+    original_batch: ExtractedBatch,
+) -> tuple[ExtractedBatch, str]:
+    """Reintenta la lectura con foto enfocada usando un modelo no-lite cuando `lite` tuvo dudas o campos faltantes."""
+    strong_candidates = [
+        m
+        for m in _ordered_models_with_cooldown(current_model)
+        if "lite" not in m.lower()
+    ]
+    if not strong_candidates:
+        return (original_batch, current_model)
+
+    b64_focused = base64.b64encode(prepare_focused_ticket_jpeg_bytes(image_path)).decode("ascii")
+    b64_watermark = base64.b64encode(prepare_watermark_check_jpeg_bytes(image_path)).decode("ascii")
+    headers = {
+        "x-goog-api-key": api_key,
+        "Content-Type": "application/json",
+        "Api-Revision": "2026-05-20",
+    }
+
+    for strong_model in strong_candidates:
+        payload = {
+            "model": strong_model,
+            "store": False,
+            "input": [
+                {"type": "text", "text": prompt},
+                {"type": "image", "data": b64_focused, "mime_type": "image/jpeg"},
+                {"type": "image", "data": b64_watermark, "mime_type": "image/jpeg"},
+            ],
+            "response_format": {
+                "type": "text",
+                "mime_type": "application/json",
+                "schema": _EXTRACTION_SCHEMA,
+            },
+        }
+        try:
+            resp = requests.post(
+                "https://generativelanguage.googleapis.com/v1beta/interactions",
+                headers=headers,
+                json=payload,
+                timeout=30,
+            )
+        except requests.RequestException as exc:
+            logger.debug("Escalamiento a modelo fuerte %s omitido por red: %s", strong_model, exc)
+            continue
+
+        if resp.status_code != 200:
+            if resp.status_code in (401, 403):
+                return (original_batch, current_model)
+            continue
+
+        try:
+            parsed = json.loads(_extract_interaction_text(resp.json()))
+            escalated = _normalize_batch(parsed, motor=f"gemini:{strong_model}", message_text=message_text)
+        except Exception as exc:
+            logger.debug("Error parseando respuesta de escalamiento (%s): %s", strong_model, exc)
+            continue
+
+        if _score_extracted_batch(escalated) > _score_extracted_batch(original_batch):
+            if (
+                len(original_batch.formularios) == 1
+                and len(escalated.formularios) == 1
+                and original_batch.formularios[0].tiene_marca_anulado
+                and not escalated.formularios[0].tiene_marca_anulado
+            ):
+                updated_item = escalated.formularios[0].model_copy(update={"tiene_marca_anulado": True})
+                escalated = escalated.model_copy(update={"formularios": [updated_item]})
+            logger.info(
+                "Escalamiento a modelo %s mejoró la lectura (%s -> %s).",
+                strong_model,
+                current_model,
+                strong_model,
+            )
+            return (escalated, strong_model)
+        return (original_batch, strong_model)
+
+    return (original_batch, current_model)
 
 
 def extract_batch_with_gemini(
@@ -946,6 +1138,16 @@ def extract_batch_with_gemini(
                 raw_text = _extract_interaction_text(resp.json())
                 parsed = json.loads(raw_text)
                 batch = _normalize_batch(parsed, motor=f"gemini:{candidate_model}", message_text=message_text)
+                effective_model = candidate_model
+                if "lite" in candidate_model.lower() and _needs_strong_model_escalation(batch):
+                    batch, effective_model = _escalate_batch_with_strong_model(
+                        image_path,
+                        prompt,
+                        api_key=api_key,
+                        current_model=candidate_model,
+                        message_text=message_text,
+                        original_batch=batch,
+                    )
                 if (
                     verify_unmarked
                     and batch.es_anulacion
@@ -957,7 +1159,7 @@ def extract_batch_with_gemini(
                     confirmed, evidence = _verify_anulado_mark_with_gemini(
                         image_path,
                         api_key=api_key,
-                        preferred_model=candidate_model,
+                        preferred_model=effective_model,
                     )
                     if confirmed:
                         logger.info(
