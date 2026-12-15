@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+import re
+import unicodedata
+from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from src.core.config import split_wa_phones
@@ -28,6 +30,57 @@ except Exception:  # pragma: no cover
 
 def _now_bogota() -> datetime:
     return datetime.now(_BOGOTA_TZ).replace(tzinfo=None)
+
+
+_ANO_NUEVO_CODE_RE = re.compile(r"\bAN[34]\b")
+_QZO_CODE_RE = re.compile(r"\bQZO\b")
+_DOM_CODE_RE = re.compile(r"\b4DM\b")
+
+
+def _norm_upper_no_accents(text: str) -> str:
+    nfd = unicodedata.normalize("NFD", text or "")
+    stripped = "".join(ch for ch in nfd if unicodedata.category(ch) != "Mn")
+    return " ".join(stripped.upper().split())
+
+
+def parse_fecha_sorteo_date(fecha_sorteo: str) -> date | None:
+    """Parsea `fecha_sorteo` (`dd/mm/yyyy` o `yyyy-mm-dd`) a `date`."""
+    fecha = (fecha_sorteo or "").strip()
+    if not fecha:
+        return None
+    for dfmt in ("%d/%m/%Y", "%Y-%m-%d"):
+        try:
+            return datetime.strptime(fecha, dfmt).date()
+        except ValueError:
+            continue
+    return None
+
+
+def detect_special_draw_product(
+    lookup: LookupResult,
+    extracted: ExtractedTicket | None = None,
+) -> str | None:
+    """Identifica sorteos especiales (Año Nuevo, Quincenazo, Dominguero) que solo se anulan el día anterior."""
+    cod_lot = str(lookup.modal_fields.get("codigo_loteria", "")).strip()
+    oracle_text = _norm_upper_no_accents(
+        f"{lookup.modal_fields.get('nombre_loteria', '')} {lookup.loteria}"
+    )
+    extracted_text = _norm_upper_no_accents(
+        f"{extracted.loteria_foto or ''} {extracted.observaciones or ''} {extracted.explicacion or ''}"
+        if extracted
+        else ""
+    )
+    combined_text = f"{oracle_text} {extracted_text}".strip()
+
+    if "ANO NUEVO" in combined_text or _ANO_NUEVO_CODE_RE.search(combined_text):
+        return "Año Nuevo"
+    if cod_lot == "308" or "DOMINGUERO" in combined_text or _DOM_CODE_RE.search(extracted_text):
+        return "Dominguero"
+    if cod_lot == "306" or "QUINCENAZO" in combined_text or _QZO_CODE_RE.search(extracted_text):
+        return "Quincenazo"
+    if is_exempt_minimum(lookup):
+        return "Quincenazo / Dominguero"
+    return None
 
 
 def is_exempt_minimum(lookup: LookupResult) -> bool:
@@ -227,6 +280,32 @@ def validate_ticket_for_annulment(
             )
 
     current_time = now.replace(tzinfo=None) if now else _now_bogota()
+    special_product = detect_special_draw_product(lookup, extracted)
+    if special_product is not None:
+        sorteo_date = parse_fecha_sorteo_date(lookup.fecha_sorteo)
+        if sorteo_date is not None:
+            allowed_date = sorteo_date - timedelta(days=1)
+            allowed_str = allowed_date.strftime("%d/%m/%Y")
+            sorteo_str = sorteo_date.strftime("%d/%m/%Y")
+            if current_time.date() < allowed_date:
+                return ValidationResult(
+                    ok=False,
+                    status_on_fail="RECHAZADO",
+                    reason=(
+                        f"No se puede anular este formulario de {special_product} todavía: "
+                        f"solo se permite anular el día anterior al sorteo ({allowed_str}; fecha de sorteo: {sorteo_str})."
+                    ),
+                )
+            if current_time.date() > allowed_date:
+                return ValidationResult(
+                    ok=False,
+                    status_on_fail="RECHAZADO",
+                    reason=(
+                        f"No se puede anular este formulario de {special_product}: "
+                        f"solo se permitía anular el día anterior al sorteo ({allowed_str}; fecha de sorteo: {sorteo_str})."
+                    ),
+                )
+
     dia_cierre = lookup.modal_fields.get("dia_cierre")
     cierre_dt = parse_cierre_datetime(lookup.fecha_sorteo, lookup.hora_final, dia_cierre=dia_cierre, ref_dt=current_time)
     if cierre_dt is not None and current_time >= cierre_dt:

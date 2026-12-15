@@ -137,7 +137,11 @@ _ITEM_SCHEMA = {
         },
         "loteria_foto": {
             "type": "string",
-            "description": "Nombre o codigo de loteria visto en la foto o texto. Vacio si no se ve.",
+            "description": (
+                "Nombre o codigo de loteria/sorteo visto en la foto o texto. Si corresponde a Año Nuevo "
+                "('AÑO NUEVO', 'AN4', 'AN3'), Quincenazo ('QUINCENAZO', 'QZO') o Dominguero ('DOMINGUERO', '4DM'), "
+                "incluyelo siempre (ej. 'BOGOT - AÑO NUEVO', 'QUINCENAZO', 'DOMINGUERO'). Vacio si no se ve."
+            ),
         },
         "punto_venta_foto": {
             "type": "string",
@@ -253,7 +257,7 @@ Reglas de lectura de la foto:
      motivo = `BIEN IMPRESO`, y nota = `Error en la loteria` o `Error en el valor del formulario` o `Error en el numero de serie` segun corresponda.
    - **CALIGRAFÍA FEA O ABREVIATURAS MANUSCRITAS**: Interpreta abreviaciones o trazos feos de las asesoras: `"err val"` / `"error valor"` / `"val"` -> `Error en el valor del formulario`; `"err lot"` / `"lot equiv"` -> `Error en la loteria`; `"ter rollo"` / `"acabo rollo"` -> `Impresion incompleta (termino de rollo)`; `"no imp"` -> `No imprimio la serie` (o `Informacion incompleta` si la máquina sí imprimió la serie).
 4. Si un dato es dudoso o ilegible, o si el texto de WhatsApp indica una serie o un precio distinto al visible en la foto, NO lo inventes: pon `confianza` menor a 0.50 y explicalo en `explicacion`.
-5. Si en la foto (manuscrito) o en el texto de WhatsApp aparece el nombre o numero del punto de venta (ej. 'Portal Jamundi 2', 'Carbonero', 'Punto 88', 'Pto 27', 'Terranova 3'), escribelo tal cual en `punto_venta_foto` (sin incluir el nombre del vendedor ni la cedula). Si no aparece, deja cadena vacia.
+5. Si en la foto (manuscrito) o en el texto de WhatsApp aparece el nombre o numero del punto de venta (ej. 'Portal Jamundi 2', 'Carbonero', 'Punto 88', 'Pto 27', 'Terranova 3'), escribelo tal cual en `punto_venta_foto` (sin incluir el nombre del vendedor ni la cedula). Si no aparece, deja cadena vacia. Ademas, si en la colilla o manuscrito aparece **Año Nuevo** (`AÑO NUEVO`, `AN4`, `AN3`), **Quincenazo** (`QZO`) o **Dominguero** (`4DM`), incluye siempre ese nombre/codigo dentro de `loteria_foto` (ej. `BOGOT - AÑO NUEVO`, `QUINCENAZO`, `DOMINGUERO`).
 6. **MARCA OBLIGATORIA "ANULADO" / "ANULAR" EN LA FOTO (`texto_marca_anulado` y `tiene_marca_anulado`)**: Revisa con mucho cuidado toda la **imagen** —parte superior, parte media, parte inferior y copias repetidas— buscando letra **imprenta o CURSIVA FEA/DEFORMADA, en trazo fino o grueso, escrita en sentido horizontal, vertical o diagonal, incluso escrita DIRECTAMENTE ENCIMA del texto impreso** (`F.V`, `F.S`, `Frm`, `ID.TRA`, `TER`, nombre de lotería o columnas de apuestas) con lapicero/marcador/lápiz o sello diciendo `ANULADO`, `ANULADA`, `ANULADOS`, `ANULAR`, `ANULACIÓN` o abreviado/deformado por letra rápida (`Anul.`, `Anulad`, `Anulo`, con la `A` como triángulo/`4`, `n/u/l` en ondas pegadas, `d/o` abiertos o `r` parecida a `v`). Cuenta **tanto si está escrita sola** como si aparece **dentro de una frase manuscrita en el papel** (por ejemplo `"Anular porque no imprimio"` o `"Para anular"`). Si el trazo intenta claramente escribir ANULADO/ANULAR aunque sea en letra fea o incompleta, marca `tiene_marca_anulado = true` (sigue siendo `false` si realmente NO existe ninguna palabra así en la foto). Si un formulario está cortado o partido en dos pedazos y la palabra `ANULADO`/`ANULAR` aparece en cualquiera de sus mitades o cruzando el corte entre ambas, marca `tiene_marca_anulado = true` para ese formulario. Si hay varios formularios independientes en la misma foto, evalua cada uno (o si la palabra cruza claramente el grupo de tiquetes). Transcribe primero la palabra encontrada en `texto_marca_anulado` (o `""` si no está) y pon `tiene_marca_anulado = true` SOLO si alguna de esas palabras es visible fisicamente dentro de la foto; si no esta escrita sobre el formulario en la foto, pon `tiene_marca_anulado = false` aunque el texto del mensaje de WhatsApp diga "anular" o "anulado".
 
 Responde unicamente con el JSON solicitado."""

@@ -262,7 +262,11 @@ class RulesTests(unittest.TestCase):
         res_ok = validate_ticket_for_annulment(extracted_ok, _open_lookup(valor=6000.0, exento="0"), now=self.before_close)
         self.assertTrue(res_ok.ok)
 
-        res_exempt = validate_ticket_for_annulment(extracted_low, _open_lookup(valor=2400.0, exento="1"), now=self.before_close)
+        res_exempt = validate_ticket_for_annulment(
+            extracted_low,
+            _open_lookup(valor=2400.0, exento="1"),
+            now=datetime(2026, 11, 29, 12, 0, 0),
+        )
         self.assertTrue(res_exempt.ok)
 
     def test_strict_price_validation_and_tolerance(self) -> None:
@@ -351,7 +355,11 @@ class RulesTests(unittest.TestCase):
         self.assertFalse(res_no.ok)
         self.assertEqual(res_no.status_on_fail, "RECHAZADO")
 
-        res_yes = validate_ticket_for_annulment(extracted, _open_lookup(valor=2000.0, exento="1"), now=self.before_close)
+        res_yes = validate_ticket_for_annulment(
+            extracted,
+            _open_lookup(valor=2000.0, exento="1"),
+            now=datetime(2026, 11, 29, 12, 0, 0),
+        )
         self.assertTrue(res_yes.ok)
 
     def test_cedula_mismatch_does_not_block_annulment(self) -> None:
@@ -2197,7 +2205,7 @@ class QuincenazoDomingueroAndSerie100200Tests(unittest.TestCase):
             extracted_qzo,
             future_lookup_servired,
             zona="39628",
-            now=datetime(2026, 11, 30, 10, 0, 0),
+            now=datetime(2026, 11, 29, 10, 0, 0),
         )
         self.assertTrue(res_servired.ok)
         self.assertEqual(res_servired.motivo, "PROMOCIONAL")
@@ -2226,7 +2234,7 @@ class QuincenazoDomingueroAndSerie100200Tests(unittest.TestCase):
             extracted_dom,
             future_lookup_multired_dom,
             zona="39627",
-            now=datetime(2026, 11, 30, 10, 0, 0),
+            now=datetime(2026, 11, 29, 10, 0, 0),
         )
         self.assertTrue(res_dom.ok)
 
@@ -2261,6 +2269,124 @@ class QuincenazoDomingueroAndSerie100200Tests(unittest.TestCase):
             now=datetime(2026, 12, 1, 11, 0, 0),
         )
         self.assertTrue(res_200.ok)
+
+    def test_special_draws_ano_nuevo_quincenazo_dominguero_only_allowed_day_before_sorteo(self) -> None:
+        # 1. Año Nuevo (F.Sor 31/12/2026) -> solo permitido el 30/12/2026 para todos los motivos
+        lookup_ano_nuevo = LookupResult(
+            found=True,
+            can_annul=True,
+            zona="39627",
+            serie="100",
+            numero="0844167163",
+            serie_completa="1000844167163",
+            loteria="BOGOT",
+            fecha_sorteo="31/12/2026",
+            hora_final="22:00:00",
+            valor=10000.0,
+            modal_fields={"codigo_loteria": "12", "nombre_loteria": "BOGOTA", "es_exento_minimo": "0"},
+        )
+        for motivo, nota in (
+            ("BIEN IMPRESO", "Otros"),
+            ("MAL IMPRESO", "Informacion incompleta"),
+            ("NO IMPRESO", "No imprimio la serie"),
+            ("EN BLANCO", "Formulario impreso en papel blanco"),
+        ):
+            ticket_an = ExtractedTicket(
+                tiene_marca_anulado=True,
+                serie="100",
+                numero="0844167163",
+                motivo=motivo,
+                nota=nota,
+                loteria_foto="BOGOT - AÑO NUEVO",
+                observaciones="AÑO NUEVO",
+                valor_foto=10000,
+                confianza=0.95,
+            )
+            early = validate_ticket_for_annulment(
+                ticket_an, lookup_ano_nuevo, zona="39627", now=datetime(2026, 12, 15, 15, 30, 0)
+            )
+            self.assertFalse(early.ok)
+            self.assertEqual(early.status_on_fail, "RECHAZADO")
+            self.assertIn("Año Nuevo", early.reason)
+            self.assertIn("30/12/2026", early.reason)
+
+            same_day = validate_ticket_for_annulment(
+                ticket_an, lookup_ano_nuevo, zona="39627", now=datetime(2026, 12, 31, 10, 0, 0)
+            )
+            self.assertFalse(same_day.ok)
+            self.assertEqual(same_day.status_on_fail, "RECHAZADO")
+
+            day_before = validate_ticket_for_annulment(
+                ticket_an, lookup_ano_nuevo, zona="39627", now=datetime(2026, 12, 30, 10, 0, 0)
+            )
+            self.assertTrue(day_before.ok, msg=f"Falló el día anterior para {motivo}: {day_before.reason}")
+
+        # 2. Quincenazo (codigo 306, F.Sor 15/12/2026) -> solo permitido el 14/12/2026
+        lookup_qzo = LookupResult(
+            found=True,
+            can_annul=True,
+            zona="39628",
+            serie="100",
+            numero="0633507833",
+            serie_completa="1000633507833",
+            loteria="QUINCENAZO",
+            fecha_sorteo="15/12/2026",
+            hora_final="22:00:00",
+            valor=4000.0,
+            modal_fields={"codigo_loteria": "306", "nombre_loteria": "QUINCENAZO", "es_exento_minimo": "1"},
+        )
+        ticket_qzo = ExtractedTicket(
+            tiene_marca_anulado=True,
+            serie="100",
+            numero="0633507833",
+            motivo="PROMOCIONAL",
+            nota="Otros",
+            valor_foto=4000,
+            confianza=0.95,
+        )
+        self.assertFalse(validate_ticket_for_annulment(ticket_qzo, lookup_qzo, zona="39628", now=datetime(2026, 12, 10, 12, 0, 0)).ok)
+        self.assertFalse(validate_ticket_for_annulment(ticket_qzo, lookup_qzo, zona="39628", now=datetime(2026, 12, 15, 12, 0, 0)).ok)
+        self.assertTrue(validate_ticket_for_annulment(ticket_qzo, lookup_qzo, zona="39628", now=datetime(2026, 12, 14, 12, 0, 0)).ok)
+
+        # 3. Dominguero (codigo 308, F.Sor 20/12/2026) -> solo permitido el 19/12/2026
+        lookup_dom = lookup_qzo.model_copy(
+            update={
+                "loteria": "DOMINGUERO",
+                "fecha_sorteo": "20/12/2026",
+                "valor": 2000.0,
+                "modal_fields": {"codigo_loteria": "308", "nombre_loteria": "DOMINGUERO", "es_exento_minimo": "1"},
+            }
+        )
+        ticket_dom = ticket_qzo.model_copy(update={"valor_foto": 2000})
+        self.assertFalse(validate_ticket_for_annulment(ticket_dom, lookup_dom, zona="39628", now=datetime(2026, 12, 15, 12, 0, 0)).ok)
+        self.assertFalse(validate_ticket_for_annulment(ticket_dom, lookup_dom, zona="39628", now=datetime(2026, 12, 20, 12, 0, 0)).ok)
+        self.assertTrue(validate_ticket_for_annulment(ticket_dom, lookup_dom, zona="39628", now=datetime(2026, 12, 19, 12, 0, 0)).ok)
+
+        # 4. Chance ordinario (BOGOT sin Año Nuevo/Quincenazo/Dominguero) sigue anulándose el mismo día antes del cierre
+        lookup_regular = LookupResult(
+            found=True,
+            can_annul=True,
+            zona="39627",
+            serie="G1M",
+            numero="0005454999",
+            serie_completa="G1M0005454999",
+            loteria="BOGOT",
+            fecha_sorteo="15/12/2026",
+            hora_final="22:00:00",
+            valor=8000.0,
+            modal_fields={"codigo_loteria": "12", "nombre_loteria": "BOGOTA", "es_exento_minimo": "0"},
+        )
+        ticket_regular = ExtractedTicket(
+            tiene_marca_anulado=True,
+            serie="G1M",
+            numero="0005454999",
+            motivo="BIEN IMPRESO",
+            nota="Error en la loteria",
+            loteria_foto="BOGOT",
+            valor_foto=8000,
+            confianza=0.95,
+        )
+        self.assertTrue(validate_ticket_for_annulment(ticket_regular, lookup_regular, zona="39627", now=datetime(2026, 12, 15, 15, 0, 0)).ok)
 
     def test_normalize_batch_rejects_consecutivo_mys_and_keeps_100_200_batches(self) -> None:
         from src.extraction.vision import _normalize_batch
