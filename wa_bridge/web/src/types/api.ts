@@ -35,7 +35,7 @@ export const VALID_NOTAS: readonly string[] = [
   "Otros",
 ];
 
-export type TabId = "panel" | "daily" | "charts" | "records" | "photo" | "logs" | "learning" | "config";
+export type TabId = "panel" | "daily" | "charts" | "records" | "photo" | "direct" | "logs" | "learning" | "config";
 export type ControlAction = "pause" | "resume" | "catchup" | "restart" | "logout";
 export type ToastKind = "info" | "ok" | "warn" | "err";
 export type LearningTipo = "instruccion" | "motivo_patron" | "pdv_alias" | "ignorar_patron";
@@ -389,4 +389,81 @@ export interface SaveAlertSettingsPayload {
   primary: string;
   offhours_39628: string;
   offhours_39627: string;
+}
+
+export interface DirectLookupInfo {
+  found: boolean;
+  can_annul: boolean;
+  already_annulled: boolean;
+  existing_codigo?: string | null;
+  closed: boolean;
+  not_found: boolean;
+  zona: string;
+  serie: string;
+  numero: string;
+  serie_completa: string;
+  loteria: string;
+  fecha_sorteo: string;
+  hora_final: string;
+  valor?: number | null;
+  vendedor: string;
+  documento: string;
+  estado_badge: string;
+  alert_message: string;
+  ubcneg_trtrio_codigo: string;
+}
+
+export interface DirectExtractedCandidate {
+  serie: string;
+  numero: string;
+  motivo: string;
+  nota: string;
+  observaciones: string;
+  valor_foto?: number | null;
+  confianza: number;
+  tiene_marca_anulado: boolean;
+  explicacion: string;
+  punto_venta_foto: string;
+  loteria_foto: string;
+  cedula_foto: string;
+  suggested_zona: string;
+}
+
+export interface DirectAnalyzeResponse {
+  ok: boolean;
+  foto_name: string;
+  es_anulacion: boolean;
+  explicacion: string;
+  motor: string;
+  suggested_zona: string;
+  extracted: DirectExtractedCandidate | null;
+  candidates: DirectExtractedCandidate[];
+  lookup: DirectLookupInfo | null;
+  lookup_error?: string;
+  suggested_observaciones?: string;
+}
+
+export interface DirectLookupResponse {
+  ok: boolean;
+  lookup: DirectLookupInfo | null;
+  pdv_label?: string;
+}
+
+export interface DirectInsertPayload {
+  zona: string;
+  serie: string;
+  numero: string;
+  motivo: string;
+  nota: string;
+  observaciones?: string;
+  texto_mensaje?: string;
+  foto_name?: string;
+  image_data_url?: string;
+  remitente?: string;
+}
+
+export interface DirectInsertResponse {
+  ok: boolean;
+  foto_name?: string;
+  outcome: ProcessOutcomeItem | null;
 }

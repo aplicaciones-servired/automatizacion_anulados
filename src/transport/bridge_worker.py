@@ -536,6 +536,67 @@ def handle_command(
                 "ok": ok,
             }
 
+        if action == "direct_analyze_photo":
+            zona = str(cmd.get("zona") or "").strip()
+            foto_path_str = str(cmd.get("foto_path") or "").strip()
+            if not zona or not foto_path_str:
+                raise ValueError("Se requieren 'zona' y 'foto_path' para analizar la foto.")
+            data = processor.analyze_photo_for_direct_insert(
+                zona=zona,
+                foto_path=Path(foto_path_str),
+                texto_mensaje=str(cmd.get("texto_mensaje") or ""),
+            )
+            return {
+                "type": "direct_analyzed",
+                "id": req_id,
+                **data,
+            }
+
+        if action == "direct_lookup":
+            zona = str(cmd.get("zona") or "").strip()
+            serie = str(cmd.get("serie") or "").strip()
+            numero = str(cmd.get("numero") or "").strip()
+            data = processor.lookup_for_direct_insert(zona=zona, serie=serie, numero=numero)
+            return {
+                "type": "direct_lookup_result",
+                "id": req_id,
+                **data,
+            }
+
+        if action == "direct_insert":
+            zona = str(cmd.get("zona") or "").strip()
+            serie = str(cmd.get("serie") or "").strip()
+            numero = str(cmd.get("numero") or "").strip()
+            motivo = str(cmd.get("motivo") or "").strip()
+            nota = str(cmd.get("nota") or "").strip()
+            foto_raw = str(cmd.get("foto_path") or "").strip()
+            outcome = processor.direct_insert_annulment(
+                zona=zona,
+                serie=serie,
+                numero=numero,
+                motivo=motivo,
+                nota=nota,
+                observaciones=str(cmd.get("observaciones") or ""),
+                texto_mensaje=str(cmd.get("texto_mensaje") or ""),
+                foto_path=Path(foto_raw) if foto_raw else None,
+                remitente=str(cmd.get("remitente") or "Panel Web (Directo)"),
+            )
+            log.info(
+                "Inserción directa BD #%s -> [%s] serie=%s%s codigo=%s detalle=%s",
+                outcome.record_id,
+                outcome.estado,
+                outcome.serie,
+                outcome.numero,
+                outcome.codigo_generado,
+                outcome.detalle,
+            )
+            return {
+                "type": "direct_inserted",
+                "id": req_id,
+                "ok": True,
+                "outcome": outcome.model_dump(),
+            }
+
         return {
             "type": "error",
             "id": req_id,

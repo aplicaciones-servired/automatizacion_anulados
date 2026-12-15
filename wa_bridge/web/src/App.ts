@@ -9,6 +9,7 @@ import { BaseView } from "./views/BaseView.js";
 import { ChartsView } from "./views/ChartsView.js";
 import { ConfigView } from "./views/ConfigView.js";
 import { DailyView } from "./views/DailyView.js";
+import { DirectInsertView } from "./views/DirectInsertView.js";
 import { LearningView } from "./views/LearningView.js";
 import { LogsView } from "./views/LogsView.js";
 import { PanelView } from "./views/PanelView.js";
@@ -29,6 +30,7 @@ export class DashboardApp {
   private readonly chartsView: ChartsView;
   private readonly recordsView: RecordsView;
   private readonly photoToolView: PhotoToolView;
+  private readonly directInsertView: DirectInsertView;
   private readonly logsView: LogsView;
   private readonly learningView: LearningView;
   private readonly configView: ConfigView;
@@ -58,6 +60,15 @@ export class DashboardApp {
         await this.learningView.refreshBadge();
       },
     });
+    this.directInsertView = new DirectInsertView({
+      api: this.api,
+      toast: this.toast,
+      isActiveTab: () => this.activeTab === "direct",
+      onInserted: async () => {
+        await this.loadStats();
+        await this.recordsView.load();
+      },
+    });
     this.logsView = new LogsView(this.api);
     this.learningView = new LearningView(this.api, this.toast);
     this.configView = new ConfigView({
@@ -78,6 +89,7 @@ export class DashboardApp {
       ["charts", this.chartsView],
       ["records", this.recordsView],
       ["photo", this.photoToolView],
+      ["direct", this.directInsertView],
       ["logs", this.logsView],
       ["learning", this.learningView],
       ["config", this.configView],

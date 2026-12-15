@@ -8,6 +8,10 @@ import type {
   ControlAction,
   CreateLearningPayload,
   DailyReportResponse,
+  DirectAnalyzeResponse,
+  DirectInsertPayload,
+  DirectInsertResponse,
+  DirectLookupResponse,
   LearningResponse,
   LearningRule,
   LogsResponse,
@@ -231,6 +235,31 @@ export class ApiClient {
 
   processWebPhoto(payload: ProcessWebPhotoPayload): Promise<ProcessWebPhotoResponse> {
     return this.request("/api/tools/process-photo", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  directAnalyzePhoto(payload: {
+    zona: string;
+    image_data_url: string;
+    texto_mensaje?: string;
+  }): Promise<DirectAnalyzeResponse> {
+    return this.request("/api/tools/direct-analyze", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  directLookup(payload: { zona: string; serie: string; numero: string }): Promise<DirectLookupResponse> {
+    return this.request("/api/tools/direct-lookup", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  directInsert(payload: DirectInsertPayload): Promise<DirectInsertResponse> {
+    return this.request("/api/tools/direct-insert", {
       method: "POST",
       body: JSON.stringify(payload),
     });

@@ -3627,5 +3627,175 @@ class WebEditRecordTests(unittest.TestCase):
         conn2.commit.assert_called_once()
 
 
+class DirectWebInsertTests(unittest.TestCase):
+    def test_direct_analyze_lookup_and_insert_bypasses_bot_filters_and_forces_real_insert(self) -> None:
+        from src.transport.bridge_worker import handle_command
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "catalogos").mkdir(parents=True, exist_ok=True)
+            (root / "catalogos" / "puntos_venta.csv").write_text(
+                "zona,codigo_pdv,nombre_pdv\n39628,44027,CARBONERO NUEVO\n",
+                encoding="utf-8",
+            )
+            foto_path = root / "direct.jpg"
+            Image.new("RGB", (80, 80), color=(240, 240, 240)).save(foto_path)
+
+            # Incluso con dry_run=True global, direct_insert debe insertar real (dry_run=False)
+            settings = replace(_load_isolated_settings(root), dry_run=True)
+            storage = AuditStorage(root / "direct.db")
+            client = MagicMock()
+            lookup_ok = LookupResult(
+                found=True,
+                can_annul=True,
+                zona="39628",
+                serie="G1S",
+                numero="0005083322",
+                serie_completa="G1S0005083322",
+                valor=2000.0,  # < $6.000 para verificar bypass en BIEN IMPRESO
+                loteria="VALLE",
+                fecha_sorteo="15/12/2026",
+                hora_final="22:00:00",
+                vendedor="ESTHER JULIA",
+                documento="31526727",
+                modal_fields={"ubcneg_trtrio_codigo": "44027"},
+            )
+            client.buscar_formulario.return_value = lookup_ok
+            client.registrar_anulacion.return_value = (
+                True,
+                "31001",
+                {"serie": "G1S0005083322"},
+                "Anulación registrada · Código #31001",
+            )
+            processor = AnnulmentProcessor(settings=settings, client=client, storage=storage)
+
+            batch = ExtractedBatch(
+                es_anulacion=True,
+                explicacion="Sin marca fisica en foto",
+                formularios=[
+                    ExtractedTicket(
+                        es_anulacion=True,
+                        tiene_marca_anulado=False,
+                        serie="G1S",
+                        numero="0005083322",
+                        motivo="BIEN IMPRESO",
+                        nota="Error en el valor del formulario",
+                        observaciones="VALOR ERRADO",
+                        valor_foto=None,
+                        confianza=0.45,
+                    )
+                ],
+                motor="gemini:test",
+            )
+            with patch("src.business.processor.extract_tickets_batch", return_value=batch):
+                analyzed = handle_command(
+                    {
+                        "id": 500,
+                        "cmd": "direct_analyze_photo",
+                        "zona": "39628",
+                        "foto_path": str(foto_path),
+                        "texto_mensaje": "",
+                    },
+                    processor,
+                )
+            self.assertEqual(analyzed["type"], "direct_analyzed")
+            self.assertEqual(analyzed["extracted"]["serie"], "G1S")
+            self.assertTrue(analyzed["lookup"]["found"])
+            self.assertIn("CARBONERO NUEVO", analyzed["suggested_observaciones"])
+
+            lookup_resp = handle_command(
+                {
+                    "id": 501,
+                    "cmd": "direct_lookup",
+                    "zona": "39628",
+                    "serie": "G1S",
+                    "numero": "5083322",
+                },
+                processor,
+            )
+            self.assertEqual(lookup_resp["type"], "direct_lookup_result")
+            self.assertEqual(lookup_resp["lookup"]["numero"], "0005083322")
+            self.assertIn("CARBONERO NUEVO", lookup_resp["pdv_label"])
+
+            inserted = handle_command(
+                {
+                    "id": 502,
+                    "cmd": "direct_insert",
+                    "zona": "39628",
+                    "serie": "G1S",
+                    "numero": "5083322",
+                    "motivo": "BIEN IMPRESO",
+                    "nota": "Error en el valor del formulario",
+                    "observaciones": "",
+                    "foto_path": str(foto_path),
+                },
+                processor,
+            )
+            self.assertEqual(inserted["type"], "direct_inserted")
+            self.assertTrue(inserted["ok"])
+            self.assertEqual(inserted["outcome"]["estado"], "ANULADO")
+            self.assertEqual(inserted["outcome"]["codigo_generado"], "31001")
+            self.assertIn("CARBONERO NUEVO", inserted["outcome"]["observaciones"])
+            client.registrar_anulacion.assert_called_once()
+            self.assertFalse(client.registrar_anulacion.call_args.kwargs["dry_run"])
+
+            saved_rec = storage.get_solicitud(int(inserted["outcome"]["record_id"]))
+            self.assertIsNotNone(saved_rec)
+            assert saved_rec is not None
+            self.assertEqual(saved_rec["grupo"], "INSERCION DIRECTA WEB")
+            self.assertEqual(saved_rec["estado"], "ANULADO")
+
+            # Rechaza ya anulado, no encontrado y serie de zona contraria
+            client.buscar_formulario.return_value = LookupResult(
+                found=True,
+                already_annulled=True,
+                existing_codigo="31001",
+                alert_message="Ya existe #31001",
+                zona="39628",
+            )
+            err_dup = handle_command(
+                {
+                    "id": 503,
+                    "cmd": "direct_insert",
+                    "zona": "39628",
+                    "serie": "G1S",
+                    "numero": "0005083322",
+                    "motivo": "BIEN IMPRESO",
+                    "nota": "Otros",
+                },
+                processor,
+            )
+            self.assertEqual(err_dup["type"], "error")
+
+            client.buscar_formulario.return_value = LookupResult(found=False, not_found=True, zona="39628")
+            err_nf = handle_command(
+                {
+                    "id": 504,
+                    "cmd": "direct_insert",
+                    "zona": "39628",
+                    "serie": "G1S",
+                    "numero": "0005083322",
+                    "motivo": "BIEN IMPRESO",
+                    "nota": "Otros",
+                },
+                processor,
+            )
+            self.assertEqual(err_nf["type"], "error")
+
+            err_zone = handle_command(
+                {
+                    "id": 505,
+                    "cmd": "direct_insert",
+                    "zona": "39627",
+                    "serie": "G1S",
+                    "numero": "0005083322",
+                    "motivo": "BIEN IMPRESO",
+                    "nota": "Otros",
+                },
+                processor,
+            )
+            self.assertEqual(err_zone["type"], "error")
+
+
 if __name__ == "__main__":
     unittest.main()

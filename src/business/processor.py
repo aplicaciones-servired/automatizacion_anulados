@@ -19,6 +19,7 @@ from src.core.models import (
     VALID_MOTIVOS,
     VALID_NOTAS,
     ZONA_NAMES,
+    ZONA_POR_SERIE,
     normalize_numero,
 )
 from src.business.puntos_venta import PuntosVentaCatalog, format_observacion
@@ -883,6 +884,270 @@ class AnnulmentProcessor:
         if updated is None:
             raise ValueError("Solicitud no encontrada.")
         return (updated, db_synced, db_message)
+
+    @staticmethod
+    def _lookup_to_summary(lookup: LookupResult) -> dict[str, Any]:
+        return {
+            "found": bool(lookup.found),
+            "can_annul": bool(lookup.can_annul),
+            "already_annulled": bool(lookup.already_annulled),
+            "existing_codigo": lookup.existing_codigo,
+            "closed": bool(lookup.closed),
+            "not_found": bool(lookup.not_found),
+            "zona": str(lookup.zona or ""),
+            "serie": str(lookup.serie or ""),
+            "numero": str(lookup.numero or ""),
+            "serie_completa": str(lookup.serie_completa or ""),
+            "loteria": str(lookup.loteria or ""),
+            "fecha_sorteo": str(lookup.fecha_sorteo or ""),
+            "hora_final": str(lookup.hora_final or ""),
+            "valor": lookup.valor,
+            "vendedor": str(lookup.vendedor or ""),
+            "documento": str(lookup.documento or ""),
+            "estado_badge": str(lookup.estado_badge or ""),
+            "alert_message": str(lookup.alert_message or ""),
+            "ubcneg_trtrio_codigo": str(
+                lookup.modal_fields.get("ubcneg_trtrio_codigo")
+                or lookup.modal_fields.get("codigo_pdv")
+                or lookup.modal_fields.get("id_punto")
+                or ""
+            ).strip(),
+        }
+
+    def _resolve_pdv_for_direct(
+        self,
+        *,
+        zona: str,
+        pdv_code_db: str,
+        pv_raw: str | None = None,
+        texto_mensaje: str = "",
+    ) -> tuple[Any, str | None]:
+        code = (pdv_code_db or "").strip()
+        if code:
+            matched = self.puntos_venta.get_by_codigo(code, zona=zona) or self.puntos_venta.get_by_codigo(code)
+            if matched is not None:
+                return (matched, pv_raw)
+            if not pv_raw:
+                pv_raw = f"PDV {code}"
+        matched_txt = (
+            self.puntos_venta.match(pv_raw, zona=zona)
+            if pv_raw
+            else self.puntos_venta.match_in_text(texto_mensaje, zona=zona)
+        )
+        return (matched_txt, pv_raw)
+
+    def analyze_photo_for_direct_insert(
+        self,
+        *,
+        zona: str,
+        foto_path: Path,
+        texto_mensaje: str = "",
+    ) -> dict[str, Any]:
+        """Extrae datos con Gemini y pre-consulta Oracle/MySQL para inserción directa desde el panel web."""
+        zona_norm = (zona or "").strip()
+        if zona_norm not in ZONA_NAMES:
+            raise ValueError(f"Zona inválida: {zona_norm}")
+
+        learning_ctx = self.storage.build_gemini_learning_context(zona_norm, record_instruction_hits=False)
+        extract_kwargs: dict[str, object] = {
+            "gemini_api_key": self.settings.gemini_api_key,
+            "gemini_model": self.settings.gemini_model,
+            "verify_unmarked": False,
+        }
+        if learning_ctx:
+            extract_kwargs["learning_context"] = learning_ctx
+        batch = extract_tickets_batch(foto_path, texto_mensaje, **extract_kwargs)
+
+        candidates: list[dict[str, Any]] = []
+        for t in batch.formularios:
+            t_serie = (t.serie or "").strip().upper()
+            t_num = normalize_numero(t.numero or "")
+            t_zona = ZONA_POR_SERIE.get(t_serie, zona_norm) if t_serie else zona_norm
+            candidates.append(
+                {
+                    "serie": t_serie,
+                    "numero": t_num,
+                    "motivo": t.motivo or "",
+                    "nota": t.nota or "",
+                    "observaciones": t.observaciones or "",
+                    "valor_foto": t.valor_foto,
+                    "confianza": t.confianza,
+                    "tiene_marca_anulado": bool(t.tiene_marca_anulado),
+                    "explicacion": t.explicacion or "",
+                    "punto_venta_foto": t.punto_venta_foto or "",
+                    "loteria_foto": t.loteria_foto or "",
+                    "cedula_foto": t.cedula_foto or "",
+                    "suggested_zona": t_zona,
+                }
+            )
+
+        primary = candidates[0] if candidates else None
+        suggested_zona = primary["suggested_zona"] if primary else zona_norm
+        eff_serie = primary["serie"] if primary else ""
+        eff_numero = primary["numero"] if primary else ""
+
+        lookup_summary: dict[str, Any] | None = None
+        lookup_error = ""
+        pdv_code_db = ""
+        if eff_serie and eff_numero:
+            try:
+                lookup = self.client.buscar_formulario(zona=suggested_zona, serie=eff_serie, numero=eff_numero)
+                lookup_summary = self._lookup_to_summary(lookup)
+                pdv_code_db = lookup_summary["ubcneg_trtrio_codigo"]
+            except Exception as exc:
+                lookup_error = str(exc)
+
+        pv_raw = (primary.get("punto_venta_foto") if primary else "") or None
+        matched_pv, pv_fallback = self._resolve_pdv_for_direct(
+            zona=suggested_zona,
+            pdv_code_db=pdv_code_db,
+            pv_raw=pv_raw,
+            texto_mensaje=texto_mensaje,
+        )
+        suggested_obs = format_observacion(
+            primary.get("observaciones", "") if primary else "",
+            pv_fallback,
+            matched_pv,
+        )
+
+        return {
+            "es_anulacion": bool(batch.es_anulacion),
+            "explicacion": batch.explicacion or "",
+            "motor": batch.motor or "",
+            "suggested_zona": suggested_zona,
+            "extracted": primary,
+            "candidates": candidates,
+            "lookup": lookup_summary,
+            "lookup_error": lookup_error,
+            "suggested_observaciones": suggested_obs,
+        }
+
+    def lookup_for_direct_insert(
+        self,
+        *,
+        zona: str,
+        serie: str,
+        numero: str,
+    ) -> dict[str, Any]:
+        """Consulta Oracle/MySQL y PDV canónico para los datos ingresados en Inserción directa BD."""
+        zona_norm = (zona or "").strip()
+        if zona_norm not in ZONA_NAMES:
+            raise ValueError(f"Zona inválida: {zona_norm}")
+        serie_norm = (serie or "").strip().upper()
+        numero_norm = normalize_numero(numero or "")
+        if not serie_norm or not numero_norm:
+            raise ValueError("Se requieren 'serie' y 'numero' para consultar Oracle.")
+        serie_err = validate_series_for_zona(serie_norm, zona_norm)
+        if serie_err:
+            raise ValueError(serie_err)
+
+        lookup = self.client.buscar_formulario(zona=zona_norm, serie=serie_norm, numero=numero_norm)
+        summary = self._lookup_to_summary(lookup)
+        matched_pv, pv_fallback = self._resolve_pdv_for_direct(
+            zona=zona_norm,
+            pdv_code_db=summary["ubcneg_trtrio_codigo"],
+        )
+        pdv_label = format_observacion("", pv_fallback, matched_pv)
+        return {
+            "lookup": summary,
+            "pdv_label": pdv_label,
+        }
+
+    def direct_insert_annulment(
+        self,
+        *,
+        zona: str,
+        serie: str,
+        numero: str,
+        motivo: str,
+        nota: str,
+        observaciones: str = "",
+        texto_mensaje: str = "",
+        foto_path: Path | None = None,
+        remitente: str = "Panel Web (Directo)",
+    ) -> ProcessOutcome:
+        """Inserta una anulación directamente en BD externa + SQLite omitiendo filtros de WhatsApp/bot."""
+        zona_norm = (zona or "").strip()
+        if zona_norm not in ZONA_NAMES:
+            raise ValueError(f"Zona inválida: {zona_norm}")
+        empresa = ZONA_NAMES[zona_norm]
+
+        serie_norm = (serie or "").strip().upper()
+        numero_norm = normalize_numero(numero or "")
+        motivo_norm = (motivo or "").strip().upper()
+        nota_clean = (nota or "").strip()
+        obs_clean = (observaciones or "").strip()
+
+        if not serie_norm or not numero_norm:
+            raise ValueError("Se requieren 'serie' y 'numero' válidos del formulario.")
+        if motivo_norm not in VALID_MOTIVOS:
+            raise ValueError(f"Motivo inválido: {motivo_norm}")
+        if nota_clean not in VALID_NOTAS:
+            raise ValueError(f"Causal (nota) inválida: {nota_clean}")
+        serie_err = validate_series_for_zona(serie_norm, zona_norm)
+        if serie_err:
+            raise ValueError(serie_err)
+
+        lookup = self.client.buscar_formulario(zona=zona_norm, serie=serie_norm, numero=numero_norm)
+        if lookup.not_found or not lookup.found:
+            raise ValueError(f"El formulario {serie_norm}{numero_norm} no se encontró en Oracle para {empresa}.")
+        if lookup.already_annulled:
+            raise ValueError(
+                lookup.alert_message
+                or f"El formulario {serie_norm}{numero_norm} ya está registrado en BD (código #{lookup.existing_codigo})."
+            )
+
+        obs_final = obs_clean
+        if not obs_final:
+            pdv_code_db = str(
+                lookup.modal_fields.get("ubcneg_trtrio_codigo")
+                or lookup.modal_fields.get("codigo_pdv")
+                or lookup.modal_fields.get("id_punto")
+                or ""
+            ).strip()
+            matched_pv, pv_fallback = self._resolve_pdv_for_direct(
+                zona=zona_norm,
+                pdv_code_db=pdv_code_db,
+                texto_mensaje=texto_mensaje,
+            )
+            obs_final = format_observacion("", pv_fallback, matched_pv)
+
+        ok, codigo, payload, msg = self.client.registrar_anulacion(
+            lookup,
+            motivo=motivo_norm,
+            nota=nota_clean,
+            observaciones=obs_final,
+            dry_run=False,
+        )
+        if not ok:
+            raise ValueError(msg or "No se pudo insertar la anulación en la BD externa.")
+
+        outcome = ProcessOutcome(
+            estado="ANULADO",
+            zona=zona_norm,
+            empresa=empresa,
+            serie=serie_norm,
+            numero=numero_norm,
+            motivo=motivo_norm,
+            nota=nota_clean,
+            observaciones=obs_final,
+            valor=lookup.valor,
+            fecha_sorteo=lookup.fecha_sorteo,
+            hora_final=lookup.hora_final,
+            codigo_generado=codigo,
+            detalle=msg,
+            payload_simulado=payload,
+        )
+        outcome.reply_text = format_whatsapp_reply(outcome)
+        self._save(
+            outcome,
+            f"direct:{uuid4().hex[:10]}",
+            "INSERCION DIRECTA WEB",
+            remitente,
+            foto_path,
+            texto_mensaje,
+        )
+        return outcome
 
     def _save(
         self,

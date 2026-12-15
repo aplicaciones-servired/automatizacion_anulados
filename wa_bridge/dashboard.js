@@ -785,6 +785,144 @@ function createDashboardServer({ config, worker, getBotState, actions }) {
         return;
       }
 
+      if (method === 'POST' && pathname === '/api/tools/direct-analyze') {
+        const body = await readJsonBody(req, 18 * 1024 * 1024);
+        const zona = String(body.zona || '').trim();
+        if (zona !== '39628' && zona !== '39627') {
+          sendJson(res, 400, { error: 'Zona inválida. Seleccione 39628 (SERVIRED) o 39627 (MULTIRED).' });
+          return;
+        }
+        const { buffer, ext } = parseImageDataUrl(body.image_data_url);
+        const fotosDir = path.resolve(config.fotos_dir);
+        fs.mkdirSync(fotosDir, { recursive: true });
+        const uniqueId = `${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+        const fileName = `direct_${uniqueId}${ext}`;
+        const savedPath = path.join(fotosDir, fileName);
+        fs.writeFileSync(savedPath, buffer);
+
+        const resp = await worker.sendCommand({
+          cmd: 'direct_analyze_photo',
+          zona,
+          foto_path: savedPath,
+          texto_mensaje: String(body.texto_mensaje || ''),
+        });
+        sendJson(res, 200, {
+          ok: true,
+          foto_name: fileName,
+          es_anulacion: Boolean(resp.es_anulacion),
+          explicacion: resp.explicacion || '',
+          motor: resp.motor || '',
+          suggested_zona: resp.suggested_zona || zona,
+          extracted: resp.extracted || null,
+          candidates: resp.candidates || [],
+          lookup: resp.lookup || null,
+          lookup_error: resp.lookup_error || '',
+          suggested_observaciones: resp.suggested_observaciones || '',
+        });
+        return;
+      }
+
+      if (method === 'POST' && pathname === '/api/tools/direct-lookup') {
+        const body = await readJsonBody(req);
+        const zona = String(body.zona || '').trim();
+        const serie = String(body.serie || '').trim();
+        const numero = String(body.numero || '').trim();
+        if (zona !== '39628' && zona !== '39627') {
+          sendJson(res, 400, { error: 'Zona inválida. Seleccione 39628 (SERVIRED) o 39627 (MULTIRED).' });
+          return;
+        }
+        if (!serie || !numero) {
+          sendJson(res, 400, { error: 'Ingresa serie y número para consultar Oracle.' });
+          return;
+        }
+        const resp = await worker.sendCommand({
+          cmd: 'direct_lookup',
+          zona,
+          serie,
+          numero,
+        });
+        sendJson(res, 200, {
+          ok: true,
+          lookup: resp.lookup || null,
+          pdv_label: resp.pdv_label || '',
+        });
+        return;
+      }
+
+      if (method === 'POST' && pathname === '/api/tools/direct-insert') {
+        const body = await readJsonBody(req, 18 * 1024 * 1024);
+        const zona = String(body.zona || '').trim();
+        if (zona !== '39628' && zona !== '39627') {
+          sendJson(res, 400, { error: 'Zona inválida. Seleccione 39628 (SERVIRED) o 39627 (MULTIRED).' });
+          return;
+        }
+        const serie = String(body.serie || '').trim();
+        const numero = String(body.numero || '').trim();
+        const motivo = String(body.motivo || '').trim();
+        const nota = String(body.nota || '').trim();
+        if (!serie || !numero || !motivo || !nota) {
+          sendJson(res, 400, { error: 'Se requieren serie, número, motivo y causal para insertar en BD.' });
+          return;
+        }
+
+        const fotosDir = path.resolve(config.fotos_dir);
+        fs.mkdirSync(fotosDir, { recursive: true });
+        let finalFotoName = '';
+        let savedPath = '';
+
+        const rawFotoName = String(body.foto_name || '').trim();
+        if (rawFotoName) {
+          if (
+            path.basename(rawFotoName) !== rawFotoName ||
+            rawFotoName.includes('..') ||
+            rawFotoName.includes('/') ||
+            rawFotoName.includes('\\')
+          ) {
+            sendJson(res, 400, { error: 'Nombre de foto inválido.' });
+            return;
+          }
+          const candidatePath = path.resolve(fotosDir, rawFotoName);
+          if (!candidatePath.startsWith(fotosDir + path.sep) || !fs.existsSync(candidatePath) || !fs.statSync(candidatePath).isFile()) {
+            sendJson(res, 400, { error: 'Foto referenciada no encontrada.' });
+            return;
+          }
+          finalFotoName = rawFotoName;
+          savedPath = candidatePath;
+        } else if (body.image_data_url) {
+          const { buffer, ext } = parseImageDataUrl(body.image_data_url);
+          const uniqueId = `${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+          finalFotoName = `direct_${uniqueId}${ext}`;
+          savedPath = path.join(fotosDir, finalFotoName);
+          fs.writeFileSync(savedPath, buffer);
+        }
+
+        const resp = await worker.sendCommand({
+          cmd: 'direct_insert',
+          zona,
+          serie,
+          numero,
+          motivo,
+          nota,
+          observaciones: String(body.observaciones || ''),
+          texto_mensaje: String(body.texto_mensaje || ''),
+          foto_path: savedPath,
+          remitente: String(body.remitente || 'Panel Web (Directo)'),
+        });
+
+        broadcast('record_processed', {
+          grupo: 'INSERCION DIRECTA WEB',
+          zona,
+          outcomes: resp.outcome ? [resp.outcome] : [],
+        });
+
+        sendJson(res, 200, {
+          ok: true,
+          foto_name: finalFotoName,
+          outcome: resp.outcome || null,
+        });
+        return;
+      }
+
       if (method === 'GET' && pathname.startsWith('/api/photo/')) {
         const rawName = pathname.slice('/api/photo/'.length);
         let decodedName;
