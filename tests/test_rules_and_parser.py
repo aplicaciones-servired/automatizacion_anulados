@@ -2271,7 +2271,7 @@ class QuincenazoDomingueroAndSerie100200Tests(unittest.TestCase):
         self.assertTrue(res_200.ok)
 
     def test_special_draws_ano_nuevo_quincenazo_dominguero_only_allowed_day_before_sorteo(self) -> None:
-        # 1. Año Nuevo (F.Sor 31/12/2026) -> solo permitido el 30/12/2026 para todos los motivos
+        # 1. Año Nuevo (F.Sor 31/12/2026): BIEN IMPRESO solo el 30/12/2026; MAL/NO IMPRESO/EN BLANCO cualquier día antes del cierre
         lookup_ano_nuevo = LookupResult(
             found=True,
             can_annul=True,
@@ -2285,43 +2285,51 @@ class QuincenazoDomingueroAndSerie100200Tests(unittest.TestCase):
             valor=10000.0,
             modal_fields={"codigo_loteria": "12", "nombre_loteria": "BOGOTA", "es_exento_minimo": "0"},
         )
+        ticket_an_bien = ExtractedTicket(
+            tiene_marca_anulado=True,
+            serie="100",
+            numero="0844167163",
+            motivo="BIEN IMPRESO",
+            nota="Otros",
+            loteria_foto="BOGOT - AÑO NUEVO",
+            observaciones="AÑO NUEVO",
+            valor_foto=10000,
+            confianza=0.95,
+        )
+        early = validate_ticket_for_annulment(
+            ticket_an_bien, lookup_ano_nuevo, zona="39627", now=datetime(2026, 12, 15, 15, 30, 0)
+        )
+        self.assertFalse(early.ok)
+        self.assertEqual(early.status_on_fail, "RECHAZADO")
+        self.assertIn("Año Nuevo", early.reason)
+        self.assertIn("30/12/2026", early.reason)
+
+        same_day = validate_ticket_for_annulment(
+            ticket_an_bien, lookup_ano_nuevo, zona="39627", now=datetime(2026, 12, 31, 10, 0, 0)
+        )
+        self.assertFalse(same_day.ok)
+        self.assertEqual(same_day.status_on_fail, "RECHAZADO")
+
+        day_before = validate_ticket_for_annulment(
+            ticket_an_bien, lookup_ano_nuevo, zona="39627", now=datetime(2026, 12, 30, 10, 0, 0)
+        )
+        self.assertTrue(day_before.ok, msg=f"Falló el día anterior para BIEN IMPRESO: {day_before.reason}")
+
         for motivo, nota in (
-            ("BIEN IMPRESO", "Otros"),
             ("MAL IMPRESO", "Informacion incompleta"),
             ("NO IMPRESO", "No imprimio la serie"),
             ("EN BLANCO", "Formulario impreso en papel blanco"),
         ):
-            ticket_an = ExtractedTicket(
-                tiene_marca_anulado=True,
-                serie="100",
-                numero="0844167163",
-                motivo=motivo,
-                nota=nota,
-                loteria_foto="BOGOT - AÑO NUEVO",
-                observaciones="AÑO NUEVO",
-                valor_foto=10000,
-                confianza=0.95,
+            ticket_an_defect = ticket_an_bien.model_copy(update={"motivo": motivo, "nota": nota})
+            early_defect = validate_ticket_for_annulment(
+                ticket_an_defect, lookup_ano_nuevo, zona="39627", now=datetime(2026, 12, 15, 15, 30, 0)
             )
-            early = validate_ticket_for_annulment(
-                ticket_an, lookup_ano_nuevo, zona="39627", now=datetime(2026, 12, 15, 15, 30, 0)
+            self.assertTrue(
+                early_defect.ok,
+                msg=f"Año Nuevo con motivo {motivo} debería permitirse antes del día previo: {early_defect.reason}",
             )
-            self.assertFalse(early.ok)
-            self.assertEqual(early.status_on_fail, "RECHAZADO")
-            self.assertIn("Año Nuevo", early.reason)
-            self.assertIn("30/12/2026", early.reason)
 
-            same_day = validate_ticket_for_annulment(
-                ticket_an, lookup_ano_nuevo, zona="39627", now=datetime(2026, 12, 31, 10, 0, 0)
-            )
-            self.assertFalse(same_day.ok)
-            self.assertEqual(same_day.status_on_fail, "RECHAZADO")
-
-            day_before = validate_ticket_for_annulment(
-                ticket_an, lookup_ano_nuevo, zona="39627", now=datetime(2026, 12, 30, 10, 0, 0)
-            )
-            self.assertTrue(day_before.ok, msg=f"Falló el día anterior para {motivo}: {day_before.reason}")
-
-        # 2. Quincenazo (codigo 306, F.Sor 15/12/2026) -> solo permitido el 14/12/2026
+        # 2. Quincenazo (codigo 306, F.Sor 15/12/2026) -> PROMOCIONAL/BIEN IMPRESO solo el 14/12/2026; defectos/papel blanco permitidos antes
         lookup_qzo = LookupResult(
             found=True,
             can_annul=True,
@@ -2347,8 +2355,31 @@ class QuincenazoDomingueroAndSerie100200Tests(unittest.TestCase):
         self.assertFalse(validate_ticket_for_annulment(ticket_qzo, lookup_qzo, zona="39628", now=datetime(2026, 12, 10, 12, 0, 0)).ok)
         self.assertFalse(validate_ticket_for_annulment(ticket_qzo, lookup_qzo, zona="39628", now=datetime(2026, 12, 15, 12, 0, 0)).ok)
         self.assertTrue(validate_ticket_for_annulment(ticket_qzo, lookup_qzo, zona="39628", now=datetime(2026, 12, 14, 12, 0, 0)).ok)
+        self.assertFalse(
+            validate_ticket_for_annulment(
+                ticket_qzo.model_copy(update={"motivo": "BIEN IMPRESO"}),
+                lookup_qzo,
+                zona="39628",
+                now=datetime(2026, 12, 10, 12, 0, 0),
+            ).ok
+        )
+        for motivo, nota in (
+            ("MAL IMPRESO", "Informacion incompleta"),
+            ("NO IMPRESO", "No imprimio la serie"),
+            ("EN BLANCO", "Formulario impreso en papel blanco"),
+        ):
+            res_qzo_defect = validate_ticket_for_annulment(
+                ticket_qzo.model_copy(update={"motivo": motivo, "nota": nota}),
+                lookup_qzo,
+                zona="39628",
+                now=datetime(2026, 12, 10, 12, 0, 0),
+            )
+            self.assertTrue(
+                res_qzo_defect.ok,
+                msg=f"Quincenazo con motivo {motivo} debería permitirse el 10/12/2026: {res_qzo_defect.reason}",
+            )
 
-        # 3. Dominguero (codigo 308, F.Sor 20/12/2026) -> solo permitido el 19/12/2026
+        # 3. Dominguero (codigo 308, F.Sor 20/12/2026) -> PROMOCIONAL/BIEN IMPRESO solo el 19/12/2026; defectos/papel blanco permitidos antes
         lookup_dom = lookup_qzo.model_copy(
             update={
                 "loteria": "DOMINGUERO",
@@ -2361,6 +2392,29 @@ class QuincenazoDomingueroAndSerie100200Tests(unittest.TestCase):
         self.assertFalse(validate_ticket_for_annulment(ticket_dom, lookup_dom, zona="39628", now=datetime(2026, 12, 15, 12, 0, 0)).ok)
         self.assertFalse(validate_ticket_for_annulment(ticket_dom, lookup_dom, zona="39628", now=datetime(2026, 12, 20, 12, 0, 0)).ok)
         self.assertTrue(validate_ticket_for_annulment(ticket_dom, lookup_dom, zona="39628", now=datetime(2026, 12, 19, 12, 0, 0)).ok)
+        self.assertFalse(
+            validate_ticket_for_annulment(
+                ticket_dom.model_copy(update={"motivo": "BIEN IMPRESO"}),
+                lookup_dom,
+                zona="39628",
+                now=datetime(2026, 12, 15, 12, 0, 0),
+            ).ok
+        )
+        for motivo, nota in (
+            ("MAL IMPRESO", "Informacion incompleta"),
+            ("NO IMPRESO", "No imprimio la serie"),
+            ("EN BLANCO", "Formulario impreso en papel blanco"),
+        ):
+            res_dom_defect = validate_ticket_for_annulment(
+                ticket_dom.model_copy(update={"motivo": motivo, "nota": nota}),
+                lookup_dom,
+                zona="39628",
+                now=datetime(2026, 12, 15, 12, 0, 0),
+            )
+            self.assertTrue(
+                res_dom_defect.ok,
+                msg=f"Dominguero con motivo {motivo} debería permitirse el 15/12/2026: {res_dom_defect.reason}",
+            )
 
         # 4. Chance ordinario (BOGOT sin Año Nuevo/Quincenazo/Dominguero) sigue anulándose el mismo día antes del cierre
         lookup_regular = LookupResult(

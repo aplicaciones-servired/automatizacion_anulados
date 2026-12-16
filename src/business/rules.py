@@ -281,7 +281,7 @@ def validate_ticket_for_annulment(
 
     current_time = now.replace(tzinfo=None) if now else _now_bogota()
     special_product = detect_special_draw_product(lookup, extracted)
-    if special_product is not None:
+    if special_product is not None and motivo in {"BIEN IMPRESO", "PROMOCIONAL"}:
         sorteo_date = parse_fecha_sorteo_date(lookup.fecha_sorteo)
         if sorteo_date is not None:
             allowed_date = sorteo_date - timedelta(days=1)
