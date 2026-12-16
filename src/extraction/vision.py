@@ -15,7 +15,15 @@ from pathlib import Path
 import requests
 from PIL import Image, ImageChops, ImageEnhance, ImageOps
 
-from src.core.models import ExtractedBatch, ExtractedTicket, VALID_MOTIVOS, VALID_NOTAS, VALID_SERIES, normalize_numero
+from src.core.models import (
+    ExtractedBatch,
+    ExtractedTicket,
+    PRINT_DEFECT_NOTAS,
+    VALID_MOTIVOS,
+    VALID_NOTAS,
+    VALID_SERIES,
+    normalize_numero,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -239,8 +247,8 @@ Reglas de lectura de la foto:
    - Primero evalúa `serie_impresa_en_tiquete` y `tiene_marca_agua_gane`:
      - Si el formulario **NO** imprimió la serie (`serie_impresa_en_tiquete = false`, por ejemplo nota escrita completamente a mano en papel en blanco con `Id:` escrito a mano porque la máquina no imprimió):
        motivo = `NO IMPRESO`, nota = `No imprimio la serie` (NO uses `EN BLANCO` cuando es una nota manuscrita sin impresión de la máquina).
-     - **CRITICO — papel blanco liso (`EN BLANCO`)**: Si `serie_impresa_en_tiquete = true` (la máquina SÍ imprimió el tiquete) y en la **Imagen 2 (saturación aumentada)** el fondo del papel NO tiene los logos diagonales repetidos naranja/amarillo `"Gane"` ni la franja azul `"Loteria del Valle"` (`tiene_marca_agua_gane = false`), O si mencionan/escribieron a mano (incluso vertical en un margen) `imprimio en blanco`, `error rollo`, `error de rollo`, `rollo equivocado`, `rollo blanco`, `papel blanco`, `papeleria blanca` (sin ser Quincenazo/Dominguero):
-       pon `tiene_marca_agua_gane = false`, **`motivo = EN BLANCO`** y **`nota = Formulario impreso en papel blanco`** (NO uses `MAL IMPRESO` ni `BIEN IMPRESO` cuando imprimió en papel blanco sin marca de agua).
+     - **CRITICO — papel blanco liso (`EN BLANCO`)**: Si `serie_impresa_en_tiquete = true` (la máquina SÍ imprimió el tiquete) y en la **Imagen 2 (saturación aumentada)** el fondo del papel NO tiene los logos diagonales repetidos naranja/amarillo `"Gane"` ni la franja azul `"Loteria del Valle"` (`tiene_marca_agua_gane = false`), O si mencionan/escribieron a mano (incluso vertical en un margen) `imprimio en blanco`, `error rollo`, `error de rollo`, `rollo equivocado`, `rollo blanco`, `papel blanco`, `papeleria blanca` (incluyendo Quincenazo, Dominguero o Año Nuevo):
+       pon `tiene_marca_agua_gane = false`, **`motivo = EN BLANCO`** y **`nota = Formulario impreso en papel blanco`** (NO uses `MAL IMPRESO`, `BIEN IMPRESO` ni `PROMOCIONAL` cuando imprimió en papel blanco sin marca de agua).
      - **CRITICO — si `serie_impresa_en_tiquete = true` y SÍ tiene marca de agua oficial (`tiene_marca_agua_gane = true`)**: **NUNCA** uses `NO IMPRESO` ni `No imprimio la serie`, aunque la asesora escriba a mano `"No imprimio"`, `"No imprimio la loteria"` o `"No imprimio el total"`. Clasifícalo como `MAL IMPRESO` con causal `Informacion incompleta` (o `Informacion remontada` si las líneas impresas están montadas/aplastadas entre sí, o `Impresion incompleta (termino de rollo)` si indican fin de rollo).
    - Si mencionan que se **acabo** o **termino** el rollo (`termino rollo`, `acabo el rollo`, papel cortado/incompleto al imprimir):
      motivo = `MAL IMPRESO`, nota = `Impresion incompleta (termino de rollo)`.
@@ -248,11 +256,8 @@ Reglas de lectura de la foto:
      usa **SIEMPRE** `motivo = MAL IMPRESO` y `nota = Serie duplicada` (NUNCA `BIEN IMPRESO`, aunque cada copia se vea nítida y su valor sea menor a `$6.000`).
    - Si la impresion esta corrida/montada/superpuesta encima de otro texto:
      motivo = `MAL IMPRESO`, nota = `Informacion remontada`.
-   - Si falta informacion o salio borrosa/incompleta sin ser fin de rollo:
-     motivo = `MAL IMPRESO`, nota = `Informacion incompleta` (o `Serie ilegible` si la serie no se lee).
-   - Si es **Quincenazo (`QZO`)** o **Dominguero (`4DM`)** (o mencionan promocional / "Anular quincenazo" / "Dominguero" / "ANULADO") y NO indican un dano de impresion ni error de loteria/valor/serie especifico:
-     motivo = `PROMOCIONAL`, nota = `Otros`.
-   - Si mencionan promocional con otra causal especifica de la lista, usa motivo = `PROMOCIONAL` y esa nota.
+   - Si falta información impresa (por ejemplo salió sin la cédula del cajero `V:`, encabezado cortado, falta lotería/total) o salió borroso/incompleto/dañado/remontado/duplicado —**incluso en Quincenazo (`QZO`), Dominguero (`4DM`) o Año Nuevo**— usa **SIEMPRE** `motivo = MAL IMPRESO` con la causal correspondiente (`Informacion incompleta`, `Informacion remontada`, `Impresion incompleta (termino de rollo)`, `Serie duplicada`, `Formulario cortado o danado` o `Serie ilegible`), **NUNCA** `PROMOCIONAL` ni `BIEN IMPRESO`.
+   - Usa `motivo = PROMOCIONAL` ÚNICAMENTE cuando sea un **Quincenazo (`QZO`)** o **Dominguero (`4DM`)** **bien impreso** en papel oficial Gane sin daños ni faltantes de impresión (`nota = Otros`, o `Error en la loteria` / `Error en el valor del formulario` / `Error en el numero de serie` si aplica).
    - Si el tiquete esta bien impreso (no Quincenazo/Dominguero) pero dicen que se equivocaron de loteria, de valor o de numero:
      motivo = `BIEN IMPRESO`, y nota = `Error en la loteria` o `Error en el valor del formulario` o `Error en el numero de serie` segun corresponda.
    - **CALIGRAFÍA FEA O ABREVIATURAS MANUSCRITAS**: Interpreta abreviaciones o trazos feos de las asesoras: `"err val"` / `"error valor"` / `"val"` -> `Error en el valor del formulario`; `"err lot"` / `"lot equiv"` -> `Error en la loteria`; `"ter rollo"` / `"acabo rollo"` -> `Impresion incompleta (termino de rollo)`; `"no imp"` -> `No imprimio la serie` (o `Informacion incompleta` si la máquina sí imprimió la serie).
@@ -523,9 +528,12 @@ def _normalize_item(
         else:
             nota = "Informacion incompleta"
 
+    if nota in PRINT_DEFECT_NOTAS and motivo in {"PROMOCIONAL", "BIEN IMPRESO", None}:
+        motivo = "MAL IMPRESO"
+
     raw_has_wm = raw.get("tiene_marca_agua_gane")
     tiene_marca_agua_gane = raw_has_wm if isinstance(raw_has_wm, bool) else None
-    if serie_impresa and motivo != "PROMOCIONAL":
+    if serie_impresa:
         white_context = f"{obs} {explicacion}".lower()
         explicit_white_text = any(
             k in white_context
@@ -538,11 +546,11 @@ def _normalize_item(
                 "papelería blanca",
             )
         )
-        if tiene_marca_agua_gane is False or explicit_white_text:
+        if tiene_marca_agua_gane is False or explicit_white_text or nota == "Formulario impreso en papel blanco":
             motivo = "EN BLANCO"
             nota = "Formulario impreso en papel blanco"
 
-    if motivo not in {"NO IMPRESO", "EN BLANCO", "PROMOCIONAL"} and _has_duplicate_series_phrase(
+    if motivo not in {"NO IMPRESO", "EN BLANCO"} and _has_duplicate_series_phrase(
         f"{obs} {explicacion} {message_text}"
     ):
         motivo = "MAL IMPRESO"
@@ -1263,6 +1271,11 @@ def infer_motivo_nota_from_text(combined_text: str) -> tuple[str | None, str | N
         return ("MAL IMPRESO", "Formulario cortado o danado")
     if _has_duplicate_series_phrase(combined_text):
         return ("MAL IMPRESO", "Serie duplicada")
+    if any(
+        k in low
+        for k in ("sin la cedula", "sin cedula", "sin la cédula", "sin cédula", "falta inform", "le falta")
+    ):
+        return ("MAL IMPRESO", "Informacion incompleta")
     if any(k in low for k in ("loteria", "lotería", "equivoc")):
         return ("BIEN IMPRESO", "Error en la loteria")
     if "valor" in low:

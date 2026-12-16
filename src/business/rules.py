@@ -13,6 +13,7 @@ from src.core.models import (
     EXEMPT_LOTTERY_CODES,
     ExtractedTicket,
     LookupResult,
+    PRINT_DEFECT_NOTAS,
     VALID_MOTIVOS,
     VALID_NOTAS,
     VALID_SERIES,
@@ -224,6 +225,11 @@ def validate_ticket_for_annulment(
             status_on_fail="REVISION_MANUAL",
             reason="No se identificó la causal (NOTA) obligatoria para la anulación.",
         )
+
+    if motivo in {"PROMOCIONAL", "BIEN IMPRESO"} and nota in PRINT_DEFECT_NOTAS:
+        motivo = "MAL IMPRESO"
+    elif motivo in {"PROMOCIONAL", "BIEN IMPRESO"} and nota == "Formulario impreso en papel blanco":
+        motivo = "EN BLANCO"
 
     if lookup.not_found or not lookup.found:
         return ValidationResult(

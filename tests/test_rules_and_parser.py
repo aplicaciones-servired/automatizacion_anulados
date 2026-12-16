@@ -2442,6 +2442,148 @@ class QuincenazoDomingueroAndSerie100200Tests(unittest.TestCase):
         )
         self.assertTrue(validate_ticket_for_annulment(ticket_regular, lookup_regular, zona="39627", now=datetime(2026, 12, 15, 15, 0, 0)).ok)
 
+    def test_promocional_with_print_defect_or_white_paper_reclassified_and_allowed(self) -> None:
+        from src.extraction.vision import _normalize_batch
+
+        lookup_qzo = LookupResult(
+            found=True,
+            can_annul=True,
+            zona="39628",
+            serie="100",
+            numero="0809800710",
+            serie_completa="1000809800710",
+            loteria="QUINCENAZO",
+            fecha_sorteo="31/12/2026",
+            hora_final="18:15:00",
+            valor=4000.0,
+            modal_fields={"codigo_loteria": "306", "nombre_loteria": "QUINCENAZO", "es_exento_minimo": "1"},
+        )
+        now_dec_16 = datetime(2026, 12, 16, 9, 5, 0)
+
+        # 1. _normalize_batch reclasifica PROMOCIONAL + Informacion incompleta -> MAL IMPRESO
+        batch_defect = _normalize_batch(
+            {
+                "es_anulacion": True,
+                "explicacion": "Quincenazo impreso sin la cedula del cajero",
+                "formularios": [
+                    {
+                        "serie": "100",
+                        "numero": "0809800710",
+                        "serie_impresa_en_tiquete": True,
+                        "tiene_marca_agua_gane": True,
+                        "motivo": "PROMOCIONAL",
+                        "nota": "Informacion incompleta",
+                        "observaciones": "SALIO SIN LA CEDULA DEL CAJERO",
+                        "valor_foto": 4000,
+                        "loteria_foto": "QUINCENAZO",
+                        "punto_venta_foto": "Terranova 3",
+                        "confianza": 0.95,
+                        "tiene_marca_anulado": True,
+                    }
+                ],
+            },
+            motor="gemini:test",
+        )
+        self.assertEqual(batch_defect.formularios[0].motivo, "MAL IMPRESO")
+        self.assertEqual(batch_defect.formularios[0].nota, "Informacion incompleta")
+        res_defect = validate_ticket_for_annulment(
+            batch_defect.formularios[0],
+            lookup_qzo,
+            zona="39628",
+            now=now_dec_16,
+        )
+        self.assertTrue(res_defect.ok, msg=res_defect.reason)
+        self.assertEqual(res_defect.motivo, "MAL IMPRESO")
+
+        # 2. _normalize_batch reclasifica PROMOCIONAL sin marca de agua -> EN BLANCO
+        batch_white = _normalize_batch(
+            {
+                "es_anulacion": True,
+                "explicacion": "Quincenazo en papel blanco liso",
+                "formularios": [
+                    {
+                        "serie": "100",
+                        "numero": "0809800710",
+                        "serie_impresa_en_tiquete": True,
+                        "tiene_marca_agua_gane": False,
+                        "motivo": "PROMOCIONAL",
+                        "nota": "Otros",
+                        "observaciones": "PAPEL BLANCO",
+                        "valor_foto": 4000,
+                        "loteria_foto": "QUINCENAZO",
+                        "confianza": 0.95,
+                        "tiene_marca_anulado": True,
+                    }
+                ],
+            },
+            motor="gemini:test",
+        )
+        self.assertEqual(batch_white.formularios[0].motivo, "EN BLANCO")
+        self.assertEqual(batch_white.formularios[0].nota, "Formulario impreso en papel blanco")
+        res_white = validate_ticket_for_annulment(
+            batch_white.formularios[0],
+            lookup_qzo,
+            zona="39628",
+            now=now_dec_16,
+        )
+        self.assertTrue(res_white.ok, msg=res_white.reason)
+        self.assertEqual(res_white.motivo, "EN BLANCO")
+
+        # 3. Defensa en profundidad en validate_ticket_for_annulment aunque llegue PROMOCIONAL directo
+        direct_promo_defect = ExtractedTicket(
+            tiene_marca_anulado=True,
+            serie="100",
+            numero="0809800710",
+            motivo="PROMOCIONAL",
+            nota="Informacion incompleta",
+            observaciones="SALIO SIN LA CEDULA DEL CAJERO",
+            loteria_foto="QUINCENAZO",
+            valor_foto=4000,
+            confianza=0.95,
+        )
+        res_direct = validate_ticket_for_annulment(
+            direct_promo_defect,
+            lookup_qzo,
+            zona="39628",
+            now=now_dec_16,
+        )
+        self.assertTrue(res_direct.ok, msg=res_direct.reason)
+        self.assertEqual(res_direct.motivo, "MAL IMPRESO")
+
+        # 4. Quincenazo bien impreso (PROMOCIONAL + Otros) sigue rechazándose el 16/12/2026
+        well_printed = _normalize_batch(
+            {
+                "es_anulacion": True,
+                "explicacion": "Quincenazo bien impreso",
+                "formularios": [
+                    {
+                        "serie": "100",
+                        "numero": "0809800710",
+                        "serie_impresa_en_tiquete": True,
+                        "tiene_marca_agua_gane": True,
+                        "motivo": "PROMOCIONAL",
+                        "nota": "Otros",
+                        "observaciones": "ANULADO",
+                        "valor_foto": 4000,
+                        "loteria_foto": "QUINCENAZO",
+                        "confianza": 0.95,
+                        "tiene_marca_anulado": True,
+                    }
+                ],
+            },
+            motor="gemini:test",
+        )
+        self.assertEqual(well_printed.formularios[0].motivo, "PROMOCIONAL")
+        res_well = validate_ticket_for_annulment(
+            well_printed.formularios[0],
+            lookup_qzo,
+            zona="39628",
+            now=now_dec_16,
+        )
+        self.assertFalse(res_well.ok)
+        self.assertEqual(res_well.status_on_fail, "RECHAZADO")
+        self.assertIn("30/12/2026", res_well.reason)
+
     def test_normalize_batch_rejects_consecutivo_mys_and_keeps_100_200_batches(self) -> None:
         from src.extraction.vision import _normalize_batch
 

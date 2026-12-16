@@ -44,6 +44,18 @@ VALID_NOTAS: tuple[str, ...] = (
     "Otros",
 )
 
+PRINT_DEFECT_NOTAS: frozenset[str] = frozenset(
+    {
+        "Impresion incompleta (termino de rollo)",
+        "Serie ilegible",
+        "Serie duplicada",
+        "Informacion remontada",
+        "Informacion incompleta",
+        "Formulario cortado o danado",
+        "Impreso en lapiz",
+    }
+)
+
 
 def normalize_numero(raw_numero: str) -> str:
     """Normaliza el consecutivo numérico a 10 dígitos con ceros a la izquierda."""
