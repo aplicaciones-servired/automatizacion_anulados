@@ -1,0 +1,168 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));
+
+@layer base {
+  :root {
+    color-scheme: light;
+    font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+
+  [data-theme="dark"] {
+    color-scheme: dark;
+  }
+
+  body {
+    @apply bg-slate-50 text-slate-900 antialiased dark:bg-slate-950 dark:text-slate-100;
+  }
+
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    @apply rounded-full bg-slate-300 dark:bg-slate-700;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    @apply bg-slate-400 dark:bg-slate-600;
+  }
+}
+
+.input-ui {
+  @apply w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 outline-none transition
+    placeholder:text-slate-400 focus:border-blue-500 focus:ring-3 focus:ring-blue-500/20
+    dark:border-slate-700/80 dark:bg-slate-900/90 dark:text-slate-100 dark:placeholder:text-slate-500;
+}
+
+.btn-ui {
+  @apply inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700
+    transition hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer
+    dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-200 dark:hover:bg-slate-800;
+}
+
+.btn-primary-ui {
+  @apply inline-flex items-center justify-center gap-1.5 rounded-xl border border-blue-600 bg-blue-600 px-3.5 py-1.5 text-xs font-semibold text-white
+    shadow-sm shadow-blue-600/20 transition hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer;
+}
+
+.btn-ok-ui {
+  @apply inline-flex items-center justify-center gap-1.5 rounded-xl border border-emerald-500/30 bg-emerald-500/12 px-3 py-1.5 text-xs font-semibold text-emerald-700
+    transition hover:bg-emerald-500/20 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer dark:text-emerald-300;
+}
+
+.btn-warn-ui {
+  @apply inline-flex items-center justify-center gap-1.5 rounded-xl border border-amber-500/30 bg-amber-500/12 px-3 py-1.5 text-xs font-semibold text-amber-700
+    transition hover:bg-amber-500/20 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer dark:text-amber-300;
+}
+
+.btn-err-ui {
+  @apply inline-flex items-center justify-center gap-1.5 rounded-xl border border-rose-500/30 bg-rose-500/12 px-3 py-1.5 text-xs font-semibold text-rose-700
+    transition hover:bg-rose-500/20 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer dark:text-rose-300;
+}
+
+@keyframes vt-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes vt-fade-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes vt-slide-out-left {
+  from {
+    opacity: 1;
+    transform: translateX(0);
+  }
+  to {
+    opacity: 0;
+    transform: translateX(-18px);
+  }
+}
+
+@keyframes vt-slide-in-right {
+  from {
+    opacity: 0;
+    transform: translateX(18px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes vt-slide-out-right {
+  from {
+    opacity: 1;
+    transform: translateX(0);
+  }
+  to {
+    opacity: 0;
+    transform: translateX(18px);
+  }
+}
+
+@keyframes vt-slide-in-left {
+  from {
+    opacity: 0;
+    transform: translateX(-18px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+::view-transition-old(dashboard-header),
+::view-transition-new(dashboard-header) {
+  animation: none;
+}
+
+::view-transition-group(nav-active-pill) {
+  animation-duration: 240ms;
+  animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+::view-transition-old(dashboard-stage) {
+  animation: vt-fade-out 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+::view-transition-new(dashboard-stage) {
+  animation: vt-fade-in 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+:root[data-vt-direction="forward"]::view-transition-old(dashboard-stage) {
+  animation: vt-slide-out-left 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+:root[data-vt-direction="forward"]::view-transition-new(dashboard-stage) {
+  animation: vt-slide-in-right 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+:root[data-vt-direction="backward"]::view-transition-old(dashboard-stage) {
+  animation: vt-slide-out-right 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+:root[data-vt-direction="backward"]::view-transition-new(dashboard-stage) {
+  animation: vt-slide-in-left 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none !important;
+  }
+}

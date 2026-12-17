@@ -618,3 +618,18 @@ export interface SavedReportTemplate {
   builtin?: boolean;
   query: Partial<CustomReportQuery>;
 }
+
+export interface MysqlHealthResponse {
+  configured: boolean;
+  connected: boolean;
+  engine: string;
+  jamundi_count: number;
+  yumbo_count: number;
+  error?: string;
+}
+
+export interface ToastMessage {
+  id: number;
+  message: string;
+  kind: ToastKind;
+}

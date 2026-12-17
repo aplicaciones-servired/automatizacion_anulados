@@ -50,11 +50,11 @@ RUN cd wa_bridge && npm ci --ignore-scripts
 
 COPY src/ ./src/
 COPY wa_bridge/ ./wa_bridge/
-RUN cd wa_bridge && npm run build:web && npm prune --omit=dev
+RUN cd wa_bridge && npm run build && npm prune --omit=dev
 COPY catalogos/ ./catalogos/
 COPY tests/ ./tests/
 COPY docs/ ./docs/
-COPY run_bot.py test_foto.py README.md ./
+COPY test_foto.py README.md ./
 
 RUN mkdir -p /app/data/fotos /app/data/wwebjs_auth /app/logs
 

@@ -60,7 +60,7 @@ pipeline {
             steps {
                 sh '''
                     set -e
-                    docker compose run --rm --no-deps bot-anulados sh -c 'test -f wa_bridge/public/js/main.js && node --check wa_bridge/index.js && node --check wa_bridge/dashboard.js && node --check wa_bridge/watchdog.js && node --test wa_bridge/followup.test.js wa_bridge/watchdog.test.js && /opt/venv/bin/python -m unittest discover -s tests -v'
+                    docker compose run --rm --no-deps bot-anulados sh -c 'test -f wa_bridge/web_dist/index.html && test -f wa_bridge/server_dist/index.js && node --check wa_bridge/index.js && node --check wa_bridge/dashboard.js && node --check wa_bridge/watchdog.js && node --test wa_bridge/followup.test.js wa_bridge/watchdog.test.js wa_bridge/dashboard.test.js && /opt/venv/bin/python -m unittest discover -s tests -v'
                 '''
             }
         }

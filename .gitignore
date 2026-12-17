@@ -33,7 +33,9 @@ referencias/
 
 # === Dependencias, cachés y entorno local ===
 node_modules/
-wa_bridge/public/js/
+wa_bridge/server_dist/
+wa_bridge/web_dist/
+wa_bridge/web/.astro/
 __pycache__/
 *.pyc
 *.pyo

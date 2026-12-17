@@ -27,7 +27,6 @@ from src.extraction.vision import (
     infer_motivo_nota_from_text,
     reset_gemini_model_cooldowns,
 )
-from src.transport.whatsapp_bot import QueuedPhoto
 
 
 def _load_isolated_settings(base_dir: Path) -> Settings:
@@ -1546,16 +1545,6 @@ class AlertNotificationTests(unittest.TestCase):
         alert = format_alert_message([outcome], grupo="Anulados", remitente="Clarena")
         self.assertIn("$10.000", alert)
         self.assertIn("G1M0003166418", alert)
-
-        q = QueuedPhoto(
-            msg_id="m1",
-            group_name="Anulados",
-            zona="39627",
-            remitente="Ana",
-            caption="",
-            foto_path=Path("a.jpg"),
-        )
-        self.assertEqual(q.msg_id, "m1")
 
     def test_already_annulled_is_silent_on_whatsapp_and_logged_only(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
