@@ -35,7 +35,7 @@ export const VALID_NOTAS: readonly string[] = [
   "Otros",
 ];
 
-export type TabId = "panel" | "daily" | "charts" | "records" | "photo" | "direct" | "logs" | "learning" | "config";
+export type TabId = "panel" | "daily" | "reports" | "charts" | "records" | "photo" | "direct" | "logs" | "learning" | "config";
 export type ControlAction = "pause" | "resume" | "catchup" | "restart" | "logout";
 export type ToastKind = "info" | "ok" | "warn" | "err";
 export type LearningTipo = "instruccion" | "motivo_patron" | "pdv_alias" | "ignorar_patron";
@@ -466,4 +466,155 @@ export interface DirectInsertResponse {
   ok: boolean;
   foto_name?: string;
   outcome: ProcessOutcomeItem | null;
+}
+
+export type ReportSourceId = "bot" | "mysql";
+export type ReportTypeId =
+  | "detail"
+  | "by_motivo"
+  | "by_motivo_nota"
+  | "by_pdv"
+  | "by_asesora"
+  | "by_day"
+  | "by_zona"
+  | "by_loteria"
+  | "by_estado";
+
+export type ReportExportFormat = "xlsx" | "csv" | "json";
+
+export interface ReportFieldMeta {
+  key: string;
+  label: string;
+  category: string;
+  data_type: "text" | "money" | "number" | "date" | "status" | "code";
+  default_selected: boolean;
+  sortable: boolean;
+  export_width: number;
+  sources: string[];
+}
+
+export interface ReportTypeMeta {
+  id: ReportTypeId;
+  label: string;
+  description: string;
+  mode: "detail" | "grouped";
+}
+
+export interface ReportSourceMeta {
+  id: ReportSourceId;
+  label: string;
+  description: string;
+  available: boolean;
+}
+
+export interface ReportPdvOption {
+  zona: string;
+  codigo_pdv: string;
+  nombre_pdv: string;
+  subzona: string;
+}
+
+export interface ReportMetadataResponse {
+  sources: ReportSourceMeta[];
+  report_types: ReportTypeMeta[];
+  detail_fields: ReportFieldMeta[];
+  metric_fields: ReportFieldMeta[];
+  motivos: string[];
+  notas: string[];
+  estados_bot: string[];
+  estados_mysql: string[];
+  series: string[];
+  subzonas: string[];
+  pdvs: ReportPdvOption[];
+}
+
+export interface CustomReportQuery {
+  source: ReportSourceId;
+  report_type: ReportTypeId;
+  date_from: string;
+  date_to: string;
+  zona: string;
+  motivos: string[];
+  notas: string[];
+  estados: string[];
+  pdv: string;
+  subzona: string;
+  cedula_asesora: string;
+  nombre_asesora: string;
+  loteria: string;
+  serie: string;
+  creador: string;
+  search: string;
+  valor_min: number | null;
+  valor_max: number | null;
+  fields: string[];
+  metrics: string[];
+  sort_by: string;
+  sort_dir: "asc" | "desc";
+  limit: number;
+  offset: number;
+}
+
+export interface CustomReportColumn {
+  key: string;
+  label: string;
+  category: string;
+  data_type: "text" | "money" | "number" | "date" | "status" | "code";
+  default_selected: boolean;
+  sortable: boolean;
+  export_width: number;
+  sources?: string[];
+}
+
+export interface CustomReportSummary {
+  total_records: number;
+  anulados: number;
+  fallos: number;
+  valor_total: number;
+  valor_anulado: number;
+  unique_pdvs: number;
+  unique_asesoras: number;
+}
+
+export interface CustomReportChartItem {
+  label: string;
+  value: number;
+  count: number;
+  filter_key: string;
+  filter_value: string;
+}
+
+export interface ReportDrilldownTarget {
+  filter_key: string;
+  value: string;
+  nota?: string;
+}
+
+export type CustomReportRow = Record<string, unknown> & {
+  _record_id?: number;
+  _drilldown?: ReportDrilldownTarget;
+};
+
+export interface CustomReportResponse {
+  source: ReportSourceId;
+  report_type: ReportTypeId;
+  report_label: string;
+  date_from: string;
+  date_to: string;
+  total_matching: number;
+  returned_rows: number;
+  offset: number;
+  limit: number;
+  columns: CustomReportColumn[];
+  rows: CustomReportRow[];
+  summary: CustomReportSummary;
+  chart: CustomReportChartItem[];
+  generated_at: string;
+}
+
+export interface SavedReportTemplate {
+  id: string;
+  name: string;
+  builtin?: boolean;
+  query: Partial<CustomReportQuery>;
 }

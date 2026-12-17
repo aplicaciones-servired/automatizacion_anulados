@@ -15,6 +15,7 @@ import { LogsView } from "./views/LogsView.js";
 import { PanelView } from "./views/PanelView.js";
 import { PhotoToolView } from "./views/PhotoToolView.js";
 import { RecordsView } from "./views/RecordsView.js";
+import { ReportsView } from "./views/ReportsView.js";
 
 export class DashboardApp {
   private readonly toast = new ToastManager();
@@ -27,6 +28,7 @@ export class DashboardApp {
 
   private readonly panelView: PanelView;
   private readonly dailyView: DailyView;
+  private readonly reportsView: ReportsView;
   private readonly chartsView: ChartsView;
   private readonly recordsView: RecordsView;
   private readonly photoToolView: PhotoToolView;
@@ -48,6 +50,7 @@ export class DashboardApp {
       }
     );
     this.dailyView = new DailyView(this.api, this.toast);
+    this.reportsView = new ReportsView(this.api, this.toast);
     this.chartsView = new ChartsView(this.api, this.toast);
     this.recordsView = new RecordsView(this.api, this.toast, (recent) => this.panelView.renderRecent(recent));
     this.photoToolView = new PhotoToolView({
@@ -86,6 +89,7 @@ export class DashboardApp {
     this.views = new Map<TabId, BaseView>([
       ["panel", this.panelView],
       ["daily", this.dailyView],
+      ["reports", this.reportsView],
       ["charts", this.chartsView],
       ["records", this.recordsView],
       ["photo", this.photoToolView],

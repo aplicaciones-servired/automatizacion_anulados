@@ -90,6 +90,10 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
             <span class="nav-label">Resumen diario</span>
           </button>
+          <button class="nav-btn" data-tab="reports">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>
+            <span class="nav-label">Reportes</span>
+          </button>
           <button class="nav-btn" data-tab="charts">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
             <span class="nav-label">Gráficas</span>
@@ -363,6 +367,254 @@
                   </tr>
                 </thead>
                 <tbody id="daily-records-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB: REPORTES PERSONALIZADOS -->
+        <section id="tab-reports" class="tab-section stack hidden">
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h3 class="card-title">Generador Interactivo de Reportes</h3>
+                <div class="muted" style="font-size: 12px; margin-top: 3px;">
+                  Elige el tipo de informe, filtra por motivo, punto de venta o cédula de asesora, selecciona exactamente qué columnas traer y expórtalo a Excel, CSV, JSON o PDF.
+                </div>
+              </div>
+              <div class="toolbar">
+                <button id="btn-rep-save-tpl" type="button" class="btn btn-sm">+ Guardar plantilla</button>
+                <button id="btn-rep-export-xlsx" type="button" class="btn btn-sm btn-ok">Excel (.xlsx)</button>
+                <button id="btn-rep-export-csv" type="button" class="btn btn-sm">CSV</button>
+                <button id="btn-rep-export-json" type="button" class="btn btn-sm">JSON</button>
+                <button id="btn-rep-print" type="button" class="btn btn-sm btn-primary">Imprimir / PDF</button>
+              </div>
+            </div>
+
+            <div style="margin-bottom: 14px;">
+              <div class="field-label">Plantillas rápidas</div>
+              <div id="rep-templates-list" class="report-tpl-list"></div>
+            </div>
+
+            <div class="grid-2" style="margin-bottom: 14px; align-items: end;">
+              <div>
+                <label class="field-label" for="rep-source">Fuente de datos</label>
+                <select id="rep-source" class="select"></select>
+              </div>
+              <div class="toolbar" style="justify-content: flex-end;">
+                <button id="btn-rep-back-drill" type="button" class="btn btn-sm btn-warn hidden">← Volver al agrupado</button>
+                <button id="btn-rep-reset" type="button" class="btn btn-sm">Limpiar filtros</button>
+                <button id="btn-rep-run" type="button" class="btn btn-sm btn-primary">Generar reporte</button>
+              </div>
+            </div>
+
+            <div>
+              <div class="field-label">Tipo de reporte</div>
+              <div id="rep-type-cards" class="report-type-grid"></div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h3 class="card-title">Filtros dinámicos</h3>
+              <span id="rep-status-label" class="muted" style="font-size: 12px;">Listo</span>
+            </div>
+
+            <div class="chip-row" id="rep-date-presets">
+              <button type="button" class="chip active" data-rep-preset="today">Hoy</button>
+              <button type="button" class="chip" data-rep-preset="yesterday">Ayer</button>
+              <button type="button" class="chip" data-rep-preset="7d">Últimos 7 días</button>
+              <button type="button" class="chip" data-rep-preset="30d">Últimos 30 días</button>
+              <button type="button" class="chip" data-rep-preset="month">Este mes</button>
+              <button type="button" class="chip" data-rep-preset="all">Todo el histórico</button>
+            </div>
+
+            <div class="grid-4" style="margin-bottom: 12px;">
+              <div>
+                <label class="field-label" for="rep-date-from">Desde</label>
+                <input id="rep-date-from" type="date" class="input" />
+              </div>
+              <div>
+                <label class="field-label" for="rep-date-to">Hasta</label>
+                <input id="rep-date-to" type="date" class="input" />
+              </div>
+              <div>
+                <label class="field-label" for="rep-zona">Empresa / Zona</label>
+                <select id="rep-zona" class="select">
+                  <option value="">Todas (SERVIRED + MULTIRED)</option>
+                  <option value="39628">39628 · SERVIRED</option>
+                  <option value="39627">39627 · MULTIRED</option>
+                </select>
+              </div>
+              <div>
+                <label class="field-label" for="rep-nota">Causal (Nota)</label>
+                <select id="rep-nota" class="select"></select>
+              </div>
+            </div>
+
+            <div class="grid-4" style="margin-bottom: 12px;">
+              <div>
+                <label class="field-label" for="rep-pdv">Punto de Venta (nombre o código)</label>
+                <input id="rep-pdv" class="input" list="rep-pdv-datalist" placeholder="Ej. Terranova 3 o 39737" />
+                <datalist id="rep-pdv-datalist"></datalist>
+              </div>
+              <div>
+                <label class="field-label" for="rep-subzona">Subzona</label>
+                <select id="rep-subzona" class="select"></select>
+              </div>
+              <div>
+                <label class="field-label" for="rep-cedula">Cédula Asesora</label>
+                <input id="rep-cedula" class="input" placeholder="Ej. 31529715" />
+              </div>
+              <div>
+                <label class="field-label" for="rep-asesora">Nombre Asesora</label>
+                <input id="rep-asesora" class="input" placeholder="Ej. Zandra Velasco" />
+              </div>
+            </div>
+
+            <div class="grid-5" style="margin-bottom: 12px;">
+              <div>
+                <label class="field-label" for="rep-loteria">Lotería</label>
+                <input id="rep-loteria" class="input" placeholder="Ej. BOGOT, QUINCENAZO..." />
+              </div>
+              <div>
+                <label class="field-label" for="rep-serie">Serie</label>
+                <select id="rep-serie" class="select"></select>
+              </div>
+              <div>
+                <label class="field-label" for="rep-creador">Usuario / Remitente</label>
+                <input id="rep-creador" class="input" placeholder="Ej. BOT_ANULADOS" />
+              </div>
+              <div>
+                <label class="field-label" for="rep-valor-min">Valor mínimo ($)</label>
+                <input id="rep-valor-min" type="number" min="0" step="100" class="input" placeholder="0" />
+              </div>
+              <div>
+                <label class="field-label" for="rep-valor-max">Valor máximo ($)</label>
+                <input id="rep-valor-max" type="number" min="0" step="100" class="input" placeholder="Sin tope" />
+              </div>
+            </div>
+
+            <div class="grid-2" style="margin-bottom: 12px;">
+              <div>
+                <div class="field-label">Motivos (selección múltiple)</div>
+                <div id="rep-motivos-chips" class="chip-row" style="margin-bottom: 0;"></div>
+              </div>
+              <div>
+                <div class="field-label">Estados (selección múltiple)</div>
+                <div id="rep-estados-chips" class="chip-row" style="margin-bottom: 0;"></div>
+              </div>
+            </div>
+
+            <div class="grid-2" style="align-items: end;">
+              <div>
+                <label class="field-label" for="rep-search">Búsqueda libre (formulario, código, observación...)</label>
+                <input id="rep-search" class="input" placeholder="Buscar por cualquier texto, serie, código o detalle..." />
+              </div>
+              <div>
+                <label class="field-label" for="rep-limit">Filas por página</label>
+                <select id="rep-limit" class="select">
+                  <option value="25">25 filas</option>
+                  <option value="50">50 filas</option>
+                  <option value="100" selected>100 filas</option>
+                  <option value="250">250 filas</option>
+                  <option value="500">500 filas</option>
+                </select>
+              </div>
+            </div>
+
+            <div id="rep-active-badges" class="report-badges-bar" style="margin-top: 12px;"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h3 id="rep-cols-title" class="card-title">Campos (columnas) que quieres incluir en el informe</h3>
+                <div class="muted" style="font-size: 12px; margin-top: 3px;">
+                  Marca o desmarca campos y arrastra los chips (o usa ← / →) para elegir el orden exacto de la tabla y las exportaciones.
+                </div>
+              </div>
+              <div class="toolbar">
+                <span id="rep-cols-count" class="muted" style="font-size: 12px;">0 seleccionadas</span>
+                <button id="btn-rep-cols-default" type="button" class="btn btn-xs">Esenciales</button>
+                <button id="btn-rep-cols-all" type="button" class="btn btn-xs">Todos</button>
+                <button id="btn-rep-cols-clear" type="button" class="btn btn-xs">Limpiar</button>
+              </div>
+            </div>
+
+            <div id="rep-selected-cols" class="report-selected-cols"></div>
+
+            <div style="margin: 10px 0;">
+              <input id="rep-field-search" class="input" style="max-width: 320px;" placeholder="Filtrar campos disponibles..." />
+            </div>
+
+            <div id="rep-field-catalog" class="report-field-catalog"></div>
+          </div>
+
+          <div class="grid-5">
+            <div class="kpi-card">
+              <div class="kpi-top">
+                <span class="kpi-label">Registros</span>
+                <span class="kpi-icon">∑</span>
+              </div>
+              <div id="rep-kpi-total" class="kpi-val">0</div>
+              <div class="kpi-sub">Total filtrados</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-top">
+                <span class="kpi-label">Anulados</span>
+                <span class="kpi-icon ok">✓</span>
+              </div>
+              <div id="rep-kpi-anulados" class="kpi-val">0</div>
+              <div id="rep-kpi-anulados-sub" class="kpi-sub">—</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-top">
+                <span class="kpi-label">Valor</span>
+                <span class="kpi-icon ok">$</span>
+              </div>
+              <div id="rep-kpi-valor" class="kpi-val">$ 0</div>
+              <div id="rep-kpi-valor-sub" class="kpi-sub">Anulado: $ 0</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-top">
+                <span class="kpi-label">PDVs únicos</span>
+                <span class="kpi-icon dup">⌂</span>
+              </div>
+              <div id="rep-kpi-pdvs" class="kpi-val">0</div>
+              <div class="kpi-sub">Puntos encontrados</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-top">
+                <span class="kpi-label">Asesoras</span>
+                <span class="kpi-icon warn">☺</span>
+              </div>
+              <div id="rep-kpi-asesoras" class="kpi-val">0</div>
+              <div class="kpi-sub">Cédulas / nombres únicos</div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h3 class="card-title">Top 10 interactivo por valor</h3>
+              <span class="muted" style="font-size: 12px;">Haz clic en cualquier barra para ver su detalle</span>
+            </div>
+            <div id="rep-chart-box" class="report-chart-list"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h3 class="card-title">Resultado del reporte</h3>
+              <div class="toolbar">
+                <span id="rep-page-info" class="muted" style="font-size: 12px;">Mostrando 0–0 de 0</span>
+                <button id="btn-rep-prev" type="button" class="btn btn-xs">← Anterior</button>
+                <button id="btn-rep-next" type="button" class="btn btn-xs">Siguiente →</button>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead id="rep-thead"></thead>
+                <tbody id="rep-tbody"></tbody>
               </table>
             </div>
           </div>

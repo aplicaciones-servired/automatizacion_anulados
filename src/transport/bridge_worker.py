@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import logging
 import sys
@@ -15,6 +16,7 @@ from src.business.puntos_venta import PuntoVenta
 from src.business.rules import is_primary_alert_schedule, resolve_alert_phones
 from src.extraction.vision import FALLBACK_GEMINI_MODELS
 from src.infrastructure.storage import AuditStorage
+from src.reporting import ReportService
 
 logger = logging.getLogger("bridge_worker")
 
@@ -38,6 +40,19 @@ def configure_worker_logging(logs_dir: Path) -> None:
 
     for noisy in ("httpx", "httpcore", "urllib3"):
         logging.getLogger(noisy).setLevel(logging.WARNING)
+
+
+def _get_report_service(processor: AnnulmentProcessor) -> ReportService:
+    cached = getattr(processor, "_report_service", None)
+    if isinstance(cached, ReportService):
+        return cached
+    service = ReportService(
+        storage=processor.storage,
+        db_client=processor.client,
+        puntos_venta=getattr(processor, "puntos_venta", None),
+    )
+    setattr(processor, "_report_service", service)
+    return service
 
 
 def _get_current_alert_settings(processor: AnnulmentProcessor) -> dict[str, Any]:
@@ -595,6 +610,37 @@ def handle_command(
                 "id": req_id,
                 "ok": True,
                 "outcome": outcome.model_dump(),
+            }
+
+        if action == "get_report_metadata":
+            service = _get_report_service(processor)
+            return {
+                "type": "report_metadata",
+                "id": req_id,
+                "metadata": service.get_metadata(),
+            }
+
+        if action == "run_custom_report":
+            service = _get_report_service(processor)
+            query = cmd.get("query") if isinstance(cmd.get("query"), dict) else {}
+            result = service.generate(query)
+            return {
+                "type": "custom_report",
+                "id": req_id,
+                "report": result.to_dict(),
+            }
+
+        if action == "export_custom_report":
+            service = _get_report_service(processor)
+            query = cmd.get("query") if isinstance(cmd.get("query"), dict) else {}
+            fmt = str(cmd.get("format") or "csv").strip().lower()
+            content, content_type, filename = service.export(query, fmt)
+            return {
+                "type": "custom_report_export",
+                "id": req_id,
+                "filename": filename,
+                "content_type": content_type,
+                "data_base64": base64.b64encode(content).decode("ascii"),
             }
 
         return {

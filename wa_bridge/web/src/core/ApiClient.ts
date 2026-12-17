@@ -7,6 +7,8 @@ import type {
   CatalogResponse,
   ControlAction,
   CreateLearningPayload,
+  CustomReportQuery,
+  CustomReportResponse,
   DailyReportResponse,
   DirectAnalyzeResponse,
   DirectInsertPayload,
@@ -21,6 +23,8 @@ import type {
   RecordActionResponse,
   RecordItem,
   RecordsResponse,
+  ReportExportFormat,
+  ReportMetadataResponse,
   ReprocessRecordPayload,
   ResolveRecordPayload,
   SaveAlertSettingsPayload,
@@ -263,5 +267,41 @@ export class ApiClient {
       method: "POST",
       body: JSON.stringify(payload),
     });
+  }
+
+  getReportMetadata(): Promise<ReportMetadataResponse> {
+    return this.request("/api/reports/meta");
+  }
+
+  runCustomReport(query: CustomReportQuery): Promise<CustomReportResponse> {
+    return this.request("/api/reports/query", {
+      method: "POST",
+      body: JSON.stringify(query),
+    });
+  }
+
+  async exportCustomReport(
+    query: CustomReportQuery,
+    format: ReportExportFormat
+  ): Promise<{ blob: Blob; filename: string }> {
+    const res = await fetch("/api/reports/export", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ format, query }),
+    });
+    if (res.status === 401) {
+      this.onUnauthorized();
+      throw new Error("Sesión expirada");
+    }
+    if (!res.ok) {
+      const errData = (await res.json().catch(() => ({}))) as { error?: string };
+      throw new Error(errData.error || `Error exportando reporte (${res.status})`);
+    }
+    const cd = res.headers.get("Content-Disposition") || "";
+    const match = /filename="?([^";\r\n]+)"?/i.exec(cd);
+    const filename = match ? match[1] : `reporte_anulados.${format}`;
+    const blob = await res.blob();
+    return { blob, filename };
   }
 }

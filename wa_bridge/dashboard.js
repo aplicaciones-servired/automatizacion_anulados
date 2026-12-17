@@ -539,6 +539,42 @@ function createDashboardServer({ config, worker, getBotState, actions }) {
         return;
       }
 
+      if (method === 'GET' && pathname === '/api/reports/meta') {
+        const resp = await worker.sendCommand({ cmd: 'get_report_metadata' });
+        sendJson(res, 200, resp.metadata || {});
+        return;
+      }
+
+      if (method === 'POST' && pathname === '/api/reports/query') {
+        const body = await readJsonBody(req, 128 * 1024);
+        const resp = await worker.sendCommand({
+          cmd: 'run_custom_report',
+          query: body && typeof body === 'object' ? body : {},
+        });
+        sendJson(res, 200, resp.report || {});
+        return;
+      }
+
+      if (method === 'POST' && pathname === '/api/reports/export') {
+        const body = await readJsonBody(req, 128 * 1024);
+        const format = String((body && body.format) || 'csv').toLowerCase();
+        const query = body && body.query && typeof body.query === 'object' ? body.query : body || {};
+        const resp = await worker.sendCommand({
+          cmd: 'export_custom_report',
+          format,
+          query,
+        });
+        const buffer = Buffer.from(String(resp.data_base64 || ''), 'base64');
+        const safeFilename = String(resp.filename || `reporte.${format}`).replace(/["\r\n]/g, '');
+        res.writeHead(200, {
+          'Content-Type': resp.content_type || 'application/octet-stream',
+          'Content-Disposition': `attachment; filename="${safeFilename}"`,
+          'Cache-Control': 'no-store',
+        });
+        res.end(buffer);
+        return;
+      }
+
       if (method === 'GET' && pathname === '/api/records') {
         const resp = await worker.sendCommand({
           cmd: 'list_records',
