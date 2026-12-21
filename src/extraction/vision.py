@@ -34,6 +34,19 @@ FALLBACK_GEMINI_MODELS: tuple[str, ...] = (
     "gemini-3.6-flash",
     "gemini-3.1-flash-lite",
 )
+HIGH_PRECISION_ESCALATION_MODEL = "gemini-4-carbon"
+_SUSPICIOUS_MARK_TRACE_KEYWORDS = (
+    "firma",
+    "rubrica",
+    "trazo",
+    "ondulad",
+    "garabato",
+    "ray",
+    "diagonal",
+    "vertical",
+    "curv",
+    "bucle",
+)
 _TRANSIENT_STATUS_CODES = {429, 500, 502, 503, 504}
 _DAILY_QUOTA_COOLDOWN_SECONDS = 600.0
 _RPM_QUOTA_COOLDOWN_SECONDS = 45.0
@@ -263,7 +276,7 @@ Reglas de lectura de la foto:
    - **CALIGRAFÍA FEA O ABREVIATURAS MANUSCRITAS**: Interpreta abreviaciones o trazos feos de las asesoras: `"err val"` / `"error valor"` / `"val"` -> `Error en el valor del formulario`; `"err lot"` / `"lot equiv"` -> `Error en la loteria`; `"ter rollo"` / `"acabo rollo"` -> `Impresion incompleta (termino de rollo)`; `"no imp"` -> `No imprimio la serie` (o `Informacion incompleta` si la máquina sí imprimió la serie).
 4. Si un dato es dudoso o ilegible, o si el texto de WhatsApp indica una serie o un precio distinto al visible en la foto, NO lo inventes: pon `confianza` menor a 0.50 y explicalo en `explicacion`.
 5. Si en la foto (manuscrito) o en el texto de WhatsApp aparece el nombre o numero del punto de venta (ej. 'Portal Jamundi 2', 'Carbonero', 'Punto 88', 'Pto 27', 'Terranova 3'), escribelo tal cual en `punto_venta_foto` (sin incluir el nombre del vendedor ni la cedula). Si no aparece, deja cadena vacia. Ademas, si en la colilla o manuscrito aparece **Año Nuevo** (`AÑO NUEVO`, `AN4`, `AN3`), **Quincenazo** (`QZO`) o **Dominguero** (`4DM`), incluye siempre ese nombre/codigo dentro de `loteria_foto` (ej. `BOGOT - AÑO NUEVO`, `QUINCENAZO`, `DOMINGUERO`).
-6. **MARCA OBLIGATORIA "ANULADO" / "ANULAR" EN LA FOTO (`texto_marca_anulado` y `tiene_marca_anulado`)**: Revisa con mucho cuidado toda la **imagen** —parte superior, parte media, parte inferior y copias repetidas— buscando letra **imprenta o CURSIVA FEA/DEFORMADA, en trazo fino o grueso, escrita en sentido horizontal, vertical o diagonal, incluso escrita DIRECTAMENTE ENCIMA del texto impreso** (`F.V`, `F.S`, `Frm`, `ID.TRA`, `TER`, nombre de lotería o columnas de apuestas) con lapicero/marcador/lápiz o sello diciendo `ANULADO`, `ANULADA`, `ANULADOS`, `ANULAR`, `ANULACIÓN` o abreviado/deformado por letra rápida (`Anul.`, `Anulad`, `Anulo`, con la `A` como triángulo/`4`, `n/u/l` en ondas pegadas, `d/o` abiertos o `r` parecida a `v`). Cuenta **tanto si está escrita sola** como si aparece **dentro de una frase manuscrita en el papel** (por ejemplo `"Anular porque no imprimio"` o `"Para anular"`). Si el trazo intenta claramente escribir ANULADO/ANULAR aunque sea en letra fea o incompleta, marca `tiene_marca_anulado = true` (sigue siendo `false` si realmente NO existe ninguna palabra así en la foto). Si un formulario está cortado o partido en dos pedazos y la palabra `ANULADO`/`ANULAR` aparece en cualquiera de sus mitades o cruzando el corte entre ambas, marca `tiene_marca_anulado = true` para ese formulario. Si hay varios formularios independientes en la misma foto, evalua cada uno (o si la palabra cruza claramente el grupo de tiquetes). Transcribe primero la palabra encontrada en `texto_marca_anulado` (o `""` si no está) y pon `tiene_marca_anulado = true` SOLO si alguna de esas palabras es visible fisicamente dentro de la foto; si no esta escrita sobre el formulario en la foto, pon `tiene_marca_anulado = false` aunque el texto del mensaje de WhatsApp diga "anular" o "anulado".
+6. **MARCA OBLIGATORIA "ANULADO" / "ANULAR" EN LA FOTO (`texto_marca_anulado` y `tiene_marca_anulado`)**: Revisa con mucho cuidado toda la **imagen** —parte superior, parte media, parte inferior y copias repetidas— buscando letra **imprenta o CURSIVA FEA/DEFORMADA, en trazo fino o grueso, escrita en sentido horizontal, vertical o diagonal, incluso escrita DIRECTAMENTE ENCIMA del texto impreso** (`F.V`, `F.S`, `Frm`, `ID.TRA`, `TER`, nombre de lotería o columnas de apuestas) con lapicero/marcador/lápiz o sello diciendo `ANULADO`, `ANULADA`, `ANULADOS`, `ANULAR`, `ANULACIÓN` o abreviado/deformado por letra rápida (`Anul.`, `Anulad`, `Anulo`, con la `A` como triángulo/`4`, `n/u/l` en ondas pegadas, `d/o` abiertos o `r` parecida a `v`). **ATENCIÓN**: en colillas Gane/Servired/Multired, las asesoras frecuentemente escriben `"Anulado"` o `"Anular"` en **cursiva muy rápida, ondulada y casi vertical/diagonal ascendente atravesando la tabla de apuestas (`Nro.Juego` / `Valor`)** — que a primera vista puede parecer una firma, rúbrica o garabato vertical con una `A` grande abajo y ondas `n-u-l-a-d-o` hacia arriba — mientras que el nombre/cédula del vendedor suele ir horizontal en el borde superior o inferior. Antes de descartar ese trazo como "firma", "rúbrica" o "garabato", inspecciónalo letra por letra. Cuenta **tanto si está escrita sola** como si aparece **dentro de una frase manuscrita en el papel** (por ejemplo `"Anular porque no imprimio"` o `"Para anular"`). Si el trazo intenta claramente escribir ANULADO/ANULAR aunque sea en letra fea o incompleta, marca `tiene_marca_anulado = true` (sigue siendo `false` si realmente NO existe ninguna palabra así en la foto). Si un formulario está cortado o partido en dos pedazos y la palabra `ANULADO`/`ANULAR` aparece en cualquiera de sus mitades o cruzando el corte entre ambas, marca `tiene_marca_anulado = true` para ese formulario. Si hay varios formularios independientes en la misma foto, evalua cada uno (o si la palabra cruza claramente el grupo de tiquetes). Transcribe primero la palabra encontrada en `texto_marca_anulado` (o `""` si no está) y pon `tiene_marca_anulado = true` SOLO si alguna de esas palabras es visible fisicamente dentro de la foto; si no esta escrita sobre el formulario en la foto, pon `tiene_marca_anulado = false` aunque el texto del mensaje de WhatsApp diga "anular" o "anulado".
 
 Responde unicamente con el JSON solicitado."""
 
@@ -368,7 +381,7 @@ def prepare_focused_ticket_jpeg_bytes(image_path: Path, max_side: int = 2048) ->
 
 
 def prepare_mark_check_views_jpeg_bytes(image_path: Path, max_side: int = 1400) -> list[bytes]:
-    """Genera 3 vistas adaptativas recortadas al tiquete (normal, rotada 50° y filtro de tinta roja/fucsia o azul)."""
+    """Genera 3 vistas adaptativas recortadas al tiquete (normal, rotada 70° y filtro de tinta roja/fucsia o azul)."""
     with Image.open(image_path) as raw_img:
         base = ImageOps.exif_transpose(raw_img).convert("RGB")
         focused = _crop_ticket_region(base)
@@ -376,9 +389,9 @@ def prepare_mark_check_views_jpeg_bytes(image_path: Path, max_side: int = 1400) 
         normal = ImageEnhance.Sharpness(
             ImageEnhance.Contrast(ImageOps.autocontrast(focused, cutoff=1)).enhance(1.15)
         ).enhance(1.7)
-        rot50 = ImageEnhance.Sharpness(
+        rot70 = ImageEnhance.Sharpness(
             ImageEnhance.Contrast(
-                ImageOps.autocontrast(focused.rotate(-50, expand=True, fillcolor=(255, 255, 255)), cutoff=1)
+                ImageOps.autocontrast(focused.rotate(-70, expand=True, fillcolor=(255, 255, 255)), cutoff=1)
             ).enhance(1.15)
         ).enhance(1.7)
 
@@ -406,11 +419,11 @@ def prepare_mark_check_views_jpeg_bytes(image_path: Path, max_side: int = 1400) 
             ink_rot = red_diff.convert("RGB").rotate(-65, expand=True, fillcolor=(255, 255, 255))
         else:
             blue_diff = ImageChops.subtract(b, r).point(lambda v: max(0, 255 - max(0, v - 8) * 8))
-            ink_rot = blue_diff.convert("RGB").rotate(-50, expand=True, fillcolor=(255, 255, 255))
+            ink_rot = blue_diff.convert("RGB").rotate(-70, expand=True, fillcolor=(255, 255, 255))
 
         return [
             _encode_jpeg_bytes(normal, max_side=max_side),
-            _encode_jpeg_bytes(rot50, max_side=max_side),
+            _encode_jpeg_bytes(rot70, max_side=max_side),
             _encode_jpeg_bytes(ink_rot, max_side=max_side),
         ]
 
@@ -474,6 +487,14 @@ _DUPLICATE_SERIES_PHRASES: tuple[str, ...] = (
 def _strip_accents_lower(text: str) -> str:
     nfd = unicodedata.normalize("NFD", (text or "").lower())
     return " ".join("".join(ch for ch in nfd if unicodedata.category(ch) != "Mn").split())
+
+
+def _has_suspicious_handwritten_trace(text: str) -> bool:
+    """Retorna True si la transcripción describe una firma, rúbrica o trazo diagonal/vertical sospechoso."""
+    low = _strip_accents_lower(text)
+    if not low:
+        return False
+    return any(keyword in low for keyword in _SUSPICIOUS_MARK_TRACE_KEYWORDS)
 
 
 def _has_duplicate_series_phrase(text: str) -> bool:
@@ -864,12 +885,14 @@ _ANULADO_MARK_CHECK_SCHEMA = {
 
 _ANULADO_MARK_CHECK_PROMPT = """Se muestran 3 vistas del MISMO formulario (recortado al papel) para detectar palabras escritas a mano:
 - Imagen 1: vista normal con contraste y nitidez realzados.
-- Imagen 2: vista rotada 50 grados para enderezar palabras escritas en diagonal.
+- Imagen 2: vista rotada 70 grados para enderezar palabras escritas en diagonal o casi verticales.
 - Imagen 3: filtro de tinta de lapicero (azul o roja/fucsia) rotada que borra la impresion negra y la marca de agua y deja unicamente los trazos escritos a mano.
 
-Inspecciona EXCLUSIVAMENTE estas 3 vistas (especialmente la Imagen 3) buscando si sobre el formulario o papel fisico aparece escrita a mano (de cualquier forma: sola o dentro de una frase como "Anular porque no imprimio" o "Para anular", en letra imprenta o CURSIVA FEA/DEFORMADA, trazo fino o grueso, horizontal, vertical o diagonal, incluso escrita DIRECTAMENTE ENCIMA del texto impreso como F.V, F.S, Frm, ID.TRA, TER, loteria o columnas de apuestas) o sellada la palabra ANULADO, ANULADA, ANULADOS, ANULAR o ANULACION, aunque falten letras finales o esten deformadas por letra rapida (`Anul.`, `Anulad`, `Anulo`, `A` como triangulo/`4`, `n/u/l` en ondas pegadas, `d/o` abiertos).
+Inspecciona EXCLUSIVAMENTE estas 3 vistas (especialmente la Imagen 2 y la Imagen 3) buscando si sobre el formulario o papel fisico aparece escrita a mano (de cualquier forma: sola o dentro de una frase como "Anular porque no imprimio" o "Para anular", en letra imprenta o CURSIVA FEA/DEFORMADA, trazo fino o grueso, horizontal, vertical o diagonal, incluso escrita DIRECTAMENTE ENCIMA del texto impreso como F.V, F.S, Frm, ID.TRA, TER, loteria o columnas de apuestas) o sellada la palabra ANULADO, ANULADA, ANULADOS, ANULAR o ANULACION, aunque falten letras finales o esten deformadas por letra rapida (`Anul.`, `Anulad`, `Anulo`, `A` como triangulo/`4`, `n/u/l` en ondas pegadas, `d/o` abiertos).
 
-Revisa con especial atencion la Imagen 3 y toda el area del papel (parte superior, parte media, parte inferior y copias repetidas), porque muchas veces escriben "Anulado" o "Anular" en cursiva rapida o letra fea atravesando lineas impresas con tinta azul, roja, fucsia o negra.
+ATENCION ESPECIAL: en colillas Gane/Servired/Multired, las asesoras frecuentemente escriben "Anulado" o "Anular" en cursiva muy rapida, ondulada y casi vertical o diagonal ascendente atravesando la tabla de apuestas (`Nro.Juego` / `Valor`) — que a primera vista puede parecer una firma, rubrica o trazo ondulado vertical con una `A` grande abajo y ondas `n-u-l-a-d-o` hacia arriba — mientras que el nombre y cedula del vendedor suelen ir horizontales en el borde superior o inferior. Antes de descartarlo como "firma", "rubrica" o "trazo ondulado", inspeccionalo letra por letra en la Imagen 2 (rotada 70 grados) y la Imagen 3 (filtro de tinta).
+
+Revisa con especial atencion toda el area del papel (parte superior, parte media, parte inferior y copias repetidas), porque muchas veces escriben "Anulado" o "Anular" en cursiva rapida o letra fea atravesando lineas impresas con tinta azul, roja, fucsia o negra.
 Primero transcribe en `manuscritos_visibles` todos los textos manuscritos o rayones con letras que observes sobre la colilla, luego llena `texto_marca_anulado` con la palabra encontrada (o "" si realmente no hay ninguna) y responde `tiene_marca_anulado`."""
 
 
@@ -893,14 +916,20 @@ def _verify_anulado_mark_with_gemini(
         "Content-Type": "application/json",
         "Api-Revision": "2026-05-20",
     }
+    tried_carbon = False
 
     for candidate_model in candidates:
+        if candidate_model == HIGH_PRECISION_ESCALATION_MODEL:
+            tried_carbon = True
         payload = {
             "model": candidate_model,
             "store": False,
             "input": [
                 {"type": "text", "text": _ANULADO_MARK_CHECK_PROMPT},
-                *({"type": "image", "data": b64_img, "mime_type": "image/jpeg"} for b64_img in b64_views),
+                *(
+                    {"type": "image", "data": b64_img, "mime_type": "image/jpeg", "resolution": "high"}
+                    for b64_img in b64_views
+                ),
             ],
             "response_format": {
                 "type": "text",
@@ -938,6 +967,44 @@ def _verify_anulado_mark_with_gemini(
                     or _is_positive_anulado_mark_evidence(mark_text)
                     or _is_positive_anulado_mark_evidence(handwritten)
                 )
+                if (
+                    not found
+                    and candidate_model != HIGH_PRECISION_ESCALATION_MODEL
+                    and not tried_carbon
+                    and _has_suspicious_handwritten_trace(handwritten)
+                ):
+                    tried_carbon = True
+                    carbon_payload = dict(payload, model=HIGH_PRECISION_ESCALATION_MODEL)
+                    try:
+                        carbon_resp = requests.post(
+                            "https://generativelanguage.googleapis.com/v1beta/interactions",
+                            headers=headers,
+                            json=carbon_payload,
+                            timeout=25,
+                        )
+                        if carbon_resp.status_code == 200:
+                            carbon_parsed = json.loads(_extract_interaction_text(carbon_resp.json()))
+                            if isinstance(carbon_parsed, dict):
+                                c_mark_text = str(carbon_parsed.get("texto_marca_anulado") or "").strip()
+                                c_handwritten = str(carbon_parsed.get("manuscritos_visibles") or "").strip()
+                                c_found = (
+                                    bool(carbon_parsed.get("tiene_marca_anulado", False))
+                                    or _is_positive_anulado_mark_evidence(c_mark_text)
+                                    or _is_positive_anulado_mark_evidence(c_handwritten)
+                                )
+                                if c_found:
+                                    logger.info(
+                                        "Escalamiento de segunda verificación a %s confirmó marca ANULADO/ANULAR (%s).",
+                                        HIGH_PRECISION_ESCALATION_MODEL,
+                                        (c_mark_text or c_handwritten)[:80] or "confirmado",
+                                    )
+                                    return (True, c_mark_text or c_handwritten)
+                    except Exception as exc:
+                        logger.debug(
+                            "Escalamiento de segunda verificación a %s omitido: %s",
+                            HIGH_PRECISION_ESCALATION_MODEL,
+                            exc,
+                        )
                 evidence = mark_text or handwritten
                 return (found, evidence)
 
@@ -1012,14 +1079,19 @@ def _escalate_batch_with_strong_model(
     current_model: str,
     message_text: str,
     original_batch: ExtractedBatch,
+    strong_candidates: list[str] | None = None,
 ) -> tuple[ExtractedBatch, str]:
-    """Reintenta la lectura con foto enfocada usando un modelo no-lite cuando `lite` tuvo dudas o campos faltantes."""
-    strong_candidates = [
-        m
-        for m in _ordered_models_with_cooldown(current_model)
-        if "lite" not in m.lower()
-    ]
-    if not strong_candidates:
+    """Reintenta la lectura con foto enfocada usando un modelo superior cuando hubo dudas o campos faltantes."""
+    candidates = (
+        strong_candidates
+        if strong_candidates is not None
+        else [
+            m
+            for m in _ordered_models_with_cooldown(current_model)
+            if m != current_model and "lite" not in m.lower()
+        ]
+    )
+    if not candidates:
         return (original_batch, current_model)
 
     b64_focused = base64.b64encode(prepare_focused_ticket_jpeg_bytes(image_path)).decode("ascii")
@@ -1030,14 +1102,14 @@ def _escalate_batch_with_strong_model(
         "Api-Revision": "2026-05-20",
     }
 
-    for strong_model in strong_candidates:
+    for strong_model in candidates:
         payload = {
             "model": strong_model,
             "store": False,
             "input": [
                 {"type": "text", "text": prompt},
-                {"type": "image", "data": b64_focused, "mime_type": "image/jpeg"},
-                {"type": "image", "data": b64_watermark, "mime_type": "image/jpeg"},
+                {"type": "image", "data": b64_focused, "mime_type": "image/jpeg", "resolution": "high"},
+                {"type": "image", "data": b64_watermark, "mime_type": "image/jpeg", "resolution": "low"},
             ],
             "response_format": {
                 "type": "text",
@@ -1119,8 +1191,8 @@ def extract_batch_with_gemini(
             "store": False,
             "input": [
                 {"type": "text", "text": prompt},
-                {"type": "image", "data": b64_img, "mime_type": "image/jpeg"},
-                {"type": "image", "data": b64_watermark, "mime_type": "image/jpeg"},
+                {"type": "image", "data": b64_img, "mime_type": "image/jpeg", "resolution": "high"},
+                {"type": "image", "data": b64_watermark, "mime_type": "image/jpeg", "resolution": "low"},
             ],
             "response_format": {
                 "type": "text",
@@ -1159,6 +1231,19 @@ def extract_batch_with_gemini(
                         current_model=candidate_model,
                         message_text=message_text,
                         original_batch=batch,
+                    )
+                elif (
+                    candidate_model != HIGH_PRECISION_ESCALATION_MODEL
+                    and _needs_strong_model_escalation(batch)
+                ):
+                    batch, effective_model = _escalate_batch_with_strong_model(
+                        image_path,
+                        prompt,
+                        api_key=api_key,
+                        current_model=candidate_model,
+                        message_text=message_text,
+                        original_batch=batch,
+                        strong_candidates=[HIGH_PRECISION_ESCALATION_MODEL],
                     )
                 if (
                     verify_unmarked
@@ -1242,6 +1327,355 @@ def extract_with_gemini(
     if batch.formularios:
         return batch.formularios[0]
     return ExtractedTicket(es_anulacion=True, explicacion=batch.explicacion, motor=batch.motor)
+
+
+_VALID_ZOOM_FOCUS = {"series", "anulado_mark", "price", "motivo"}
+
+
+def _crop_vertical_band(img: Image.Image, y0_frac: float, y1_frac: float) -> Image.Image:
+    w, h = img.size
+    y0 = max(0, min(h - 1, int(round(h * y0_frac))))
+    y1 = max(y0 + 1, min(h, int(round(h * y1_frac))))
+    return img.crop((0, y0, w, y1))
+
+
+def prepare_zoom_crops_jpeg_bytes(image_path: Path, focus: str, max_side: int = 1600) -> list[bytes]:
+    """Genera 3 recortes con zoom y nitidez reforzada según el motivo de fallo antes de rechazar."""
+    if focus not in _VALID_ZOOM_FOCUS:
+        raise ValueError(f"Focus de zoom inválido: {focus!r}")
+
+    with Image.open(image_path) as raw_img:
+        base = ImageOps.exif_transpose(raw_img).convert("RGB")
+        focused = _crop_ticket_region(base)
+        sharp = ImageEnhance.Sharpness(
+            ImageEnhance.Contrast(ImageOps.autocontrast(focused, cutoff=1)).enhance(1.22)
+        ).enhance(2.1)
+
+        if focus == "series":
+            top_band = _crop_vertical_band(sharp, 0.0, 0.55)
+            bottom_band = _crop_vertical_band(sharp, 0.40, 1.0)
+            return [
+                _encode_jpeg_bytes(top_band, max_side=max_side, quality=92),
+                _encode_jpeg_bytes(bottom_band, max_side=max_side, quality=92),
+                _encode_jpeg_bytes(sharp, max_side=max_side, quality=92),
+            ]
+
+        if focus == "anulado_mark":
+            top_band = _crop_vertical_band(sharp, 0.0, 0.55)
+            bottom_rot70 = _crop_vertical_band(sharp, 0.40, 1.0).rotate(
+                -70, expand=True, fillcolor=(255, 255, 255)
+            )
+            ink_view = prepare_mark_check_views_jpeg_bytes(image_path, max_side=max_side)[2]
+            return [
+                _encode_jpeg_bytes(top_band, max_side=max_side, quality=92),
+                _encode_jpeg_bytes(bottom_rot70, max_side=max_side, quality=92),
+                ink_view,
+            ]
+
+        if focus == "price":
+            bottom_band = _crop_vertical_band(sharp, 0.55, 1.0)
+            top_band = _crop_vertical_band(sharp, 0.0, 0.45)
+            return [
+                _encode_jpeg_bytes(bottom_band, max_side=max_side, quality=92),
+                _encode_jpeg_bytes(top_band, max_side=max_side, quality=92),
+                _encode_jpeg_bytes(sharp, max_side=max_side, quality=92),
+            ]
+
+        # focus == "motivo"
+        top_band = _crop_vertical_band(sharp, 0.0, 0.55)
+        bottom_band = _crop_vertical_band(sharp, 0.40, 1.0)
+        watermark = prepare_watermark_check_jpeg_bytes(image_path)
+        return [
+            _encode_jpeg_bytes(top_band, max_side=max_side, quality=92),
+            _encode_jpeg_bytes(bottom_band, max_side=max_side, quality=92),
+            watermark,
+        ]
+
+
+def _build_zoom_retry_prompt(
+    *,
+    focus: str,
+    previous_ticket: ExtractedTicket,
+    message_text: str,
+    zona: str,
+    failure_reason: str,
+    learning_context: str,
+) -> tuple[str, dict]:
+    msg_part = message_text.strip() or "(sin texto adicional)"
+    prev_serie = (previous_ticket.serie or "").strip().upper()
+    prev_numero = normalize_numero(previous_ticket.numero or "")
+    prev_full = f"{prev_serie}{prev_numero}".strip() or "(ilegible)"
+
+    if focus == "anulado_mark":
+        prompt = (
+            "REINTENTO CON ZOOM PARA DETECTAR MARCA MANUSCRITA 'ANULADO' / 'ANULAR'.\n"
+            "Se muestran 3 vistas con zoom del MISMO formulario recortado al papel:\n"
+            "- Imagen 1: zoom de la mitad superior (0%-55%) en alta nitidez.\n"
+            "- Imagen 2: zoom de la mitad inferior (40%-100%) rotada 70 grados en alta nitidez.\n"
+            "- Imagen 3: filtro de tinta de lapicero (azul o roja/fucsia) rotada.\n\n"
+            "Busca EXCLUSIVAMENTE si sobre el papel fisico aparece escrita a mano (imprenta o cursiva fea/deformada, "
+            "horizontal, vertical o diagonal, incluso atravesando Nro.Juego/Valor/F.V/F.S/Frm/ID.TRA/TER o dentro de una "
+            "frase como 'Para anular' / 'Anular porque...') o sellada la palabra ANULADO, ANULADA, ANULADOS, ANULAR o "
+            "ANULACION o sus abreviaciones manuscritas (`Anul.`, `Anulad`, `Anulo`, `Nulado`).\n"
+            "ATENCION: antes de descartar un trazo vertical/diagonal ondulado sobre la tabla de apuestas como 'firma' o "
+            "'rubrica', inspeccionalo letra por letra en la Imagen 2 (rotada 70°) y la Imagen 3 (filtro de tinta).\n"
+            "Primero transcribe en `manuscritos_visibles` los textos manuscritos o trazos con letras visibles; luego "
+            "llena `texto_marca_anulado` (o '' si no existe) y `tiene_marca_anulado`."
+        )
+        return (prompt, _ANULADO_MARK_CHECK_SCHEMA)
+
+    if focus == "series":
+        zona_hint = (
+            "39628 (SERVIRED -> prefijos validos: G1S, 100, 200)"
+            if zona == "39628"
+            else (
+                "39627 (MULTIRED -> prefijos validos: G1M, 100, 200)"
+                if zona == "39627"
+                else "G1S, G1M, 100 o 200"
+            )
+        )
+        prompt = (
+            f"{_GEMINI_PROMPT}\n\n"
+            "=== REINTENTO CON ZOOM DE SERIE Y NUMERO ===\n"
+            f"La lectura previa '{prev_full}' NO fue encontrada en Oracle o no coincide con la zona {zona_hint}.\n"
+            "Se muestran 3 vistas con zoom en alta nitidez:\n"
+            "- Imagen 1: zoom franja superior (0%-55%) donde suelen ir `ID:`, `Id:`, `SER:`, `V:` o series escritas arriba.\n"
+            "- Imagen 2: zoom franja media-inferior (40%-100%) para tiquetes partidos, copias repetidas o `S-G1M-...` / `S-G1S-...`.\n"
+            "- Imagen 3: tiquete completo recortado y realzado.\n"
+            "REVISA DIGITO POR DIGITO los 10 digitos despues del prefijo (NUNCA uses `Frm:MYS...`). "
+            "Comprueba confusiones frecuentes: `0/8/6`, `1/7`, `3/8`, `5/6`, `2/7`, `4/9`, `G1S vs G1M`.\n"
+            f"Texto del mensaje en WhatsApp:\n{msg_part}"
+        )
+    elif focus == "price":
+        prev_val = f"${previous_ticket.valor_foto:,}".replace(",", ".") if previous_ticket.valor_foto else "(sin leer)"
+        prompt = (
+            f"{_GEMINI_PROMPT}\n\n"
+            "=== REINTENTO CON ZOOM DE PRECIO TOTAL ===\n"
+            f"El valor leido previamente ({prev_val}) no coincide con el registro del formulario.\n"
+            "Se muestran 3 vistas con zoom en alta nitidez:\n"
+            "- Imagen 1: zoom franja inferior (55%-100%) donde SIEMPRE aparece `Total$` / `Tot$`.\n"
+            "- Imagen 2: zoom franja superior (0%-45%) por si el valor fue anotado a mano arriba.\n"
+            "- Imagen 3: tiquete completo recortado y realzado.\n"
+            "Lee EXCLUSIVAMENTE el valor TOTAL del formulario (`Total$`, `Total:`, `Tot$`, `TOTAL`), "
+            "NUNCA una apuesta individual, NUNCA el `Sub$` ni el `Iva$`.\n"
+            f"Texto del mensaje en WhatsApp:\n{msg_part}"
+        )
+    else:  # focus == "motivo"
+        reason_hint = (failure_reason or "").strip() or "No se pudo validar el motivo/causal."
+        prompt = (
+            f"{_GEMINI_PROMPT}\n\n"
+            "=== REINTENTO CON ZOOM DE MOTIVO Y DEFECTO DE IMPRESION ===\n"
+            f"La validacion previa fallo por: {reason_hint}\n"
+            "Se muestran 3 vistas:\n"
+            "- Imagen 1: zoom mitad superior (0%-55%) en alta nitidez.\n"
+            "- Imagen 2: zoom mitad inferior (40%-100%) en alta nitidez.\n"
+            "- Imagen 3: vista de saturacion realzada para confirmar marca de agua 'Gane' / franja 'Loteria del Valle'.\n"
+            "Verifica con cuidado si el formulario realmente esta `BIEN IMPRESO` o si tiene algun defecto de impresion "
+            "(`MAL IMPRESO`: informacion incompleta, falta cedula `V:`, encabezado cortado, lineas remontadas, termino de rollo, "
+            "serie duplicada) o si fue impreso en papel blanco sin marca de agua Gane (`EN BLANCO`).\n"
+            f"Texto del mensaje en WhatsApp:\n{msg_part}"
+        )
+
+    if learning_context and learning_context.strip():
+        prompt = f"{prompt}\n\nMemoria y reglas aprendidas de casos reales previos:\n{learning_context.strip()}"
+    return (prompt, _EXTRACTION_SCHEMA)
+
+
+def retry_ticket_with_zoom(
+    image_path: Path,
+    message_text: str,
+    *,
+    focus: str,
+    previous_ticket: ExtractedTicket,
+    api_key: str,
+    model: str = "gemini-4-hydrogen",
+    zona: str = "",
+    failure_reason: str = "",
+    learning_context: str = "",
+) -> ExtractedTicket | None:
+    """Ejecuta un reintento quirúrgico con 3 recortes con zoom antes de rechazar un formulario."""
+    if focus not in _VALID_ZOOM_FOCUS or not api_key:
+        return None
+
+    try:
+        views = prepare_zoom_crops_jpeg_bytes(image_path, focus)
+    except Exception as exc:
+        logger.debug("No se pudieron generar recortes de zoom (%s): %s", focus, exc)
+        return None
+
+    ordered = _ordered_models_with_cooldown(model)
+    now = time.monotonic()
+    candidates: list[str] = []
+    if _MODEL_COOLDOWN_UNTIL.get(HIGH_PRECISION_ESCALATION_MODEL, 0.0) <= now:
+        candidates.append(HIGH_PRECISION_ESCALATION_MODEL)
+    for m in [*[x for x in ordered if "lite" not in x.lower()], *[x for x in ordered if "lite" in x.lower()]]:
+        if m not in candidates:
+            candidates.append(m)
+    if not candidates:
+        return None
+
+    prompt, schema = _build_zoom_retry_prompt(
+        focus=focus,
+        previous_ticket=previous_ticket,
+        message_text=message_text,
+        zona=zona,
+        failure_reason=failure_reason,
+        learning_context=learning_context,
+    )
+    image_parts = [
+        {
+            "type": "image",
+            "data": base64.b64encode(raw).decode("ascii"),
+            "mime_type": "image/jpeg",
+            "resolution": "low" if (focus == "motivo" and idx == 2) else "high",
+        }
+        for idx, raw in enumerate(views)
+    ]
+    headers = {
+        "x-goog-api-key": api_key,
+        "Content-Type": "application/json",
+        "Api-Revision": "2026-05-20",
+    }
+
+    prev_serie = (previous_ticket.serie or "").strip().upper()
+    prev_numero = normalize_numero(previous_ticket.numero or "")
+
+    for candidate_model in candidates:
+        payload = {
+            "model": candidate_model,
+            "store": False,
+            "input": [{"type": "text", "text": prompt}, *image_parts],
+            "response_format": {
+                "type": "text",
+                "mime_type": "application/json",
+                "schema": schema,
+            },
+        }
+        try:
+            resp = requests.post(
+                "https://generativelanguage.googleapis.com/v1beta/interactions",
+                headers=headers,
+                json=payload,
+                timeout=35,
+            )
+        except requests.RequestException as exc:
+            logger.debug("Reintento zoom (%s) en %s omitido por red: %s", focus, candidate_model, exc)
+            continue
+
+        if resp.status_code in (401, 403):
+            return None
+        if resp.status_code == 429:
+            cooldown = (
+                _DAILY_QUOTA_COOLDOWN_SECONDS
+                if _is_hard_quota_error(resp.status_code, resp.text)
+                else _RPM_QUOTA_COOLDOWN_SECONDS
+            )
+            _MODEL_COOLDOWN_UNTIL[candidate_model] = time.monotonic() + cooldown
+            continue
+        if resp.status_code != 200:
+            if resp.status_code >= 500:
+                _MODEL_COOLDOWN_UNTIL[candidate_model] = time.monotonic() + _RPM_QUOTA_COOLDOWN_SECONDS
+            continue
+
+        try:
+            parsed = json.loads(_extract_interaction_text(resp.json()))
+        except Exception as exc:
+            logger.debug("Respuesta no JSON en reintento zoom (%s, %s): %s", focus, candidate_model, exc)
+            continue
+        if not isinstance(parsed, dict):
+            continue
+
+        zoom_motor = f"{previous_ticket.motor}+zoom:{candidate_model}" if previous_ticket.motor else f"zoom:{candidate_model}"
+
+        if focus == "anulado_mark":
+            mark_text = str(parsed.get("texto_marca_anulado") or "").strip()
+            handwritten = str(parsed.get("manuscritos_visibles") or "").strip()
+            found = (
+                bool(parsed.get("tiene_marca_anulado", False))
+                or _is_positive_anulado_mark_evidence(mark_text)
+                or _is_positive_anulado_mark_evidence(handwritten)
+            )
+            if found:
+                logger.info(
+                    "Reintento con zoom (anulado_mark) confirmó marca en %s (%s).",
+                    candidate_model,
+                    (mark_text or handwritten)[:80] or "confirmado",
+                )
+                return previous_ticket.model_copy(
+                    update={"tiene_marca_anulado": True, "motor": zoom_motor}
+                )
+            return None
+
+        batch = _normalize_batch(parsed, motor=zoom_motor, message_text=message_text)
+        if not batch.formularios:
+            return None
+        new_item = batch.formularios[0]
+
+        if focus == "series":
+            new_serie = (new_item.serie or "").strip().upper()
+            new_numero = normalize_numero(new_item.numero or "")
+            if new_serie in VALID_SERIES and new_numero and (new_serie != prev_serie or new_numero != prev_numero):
+                updates: dict[str, object] = {
+                    "serie": new_serie,
+                    "numero": new_numero,
+                    "motor": zoom_motor,
+                }
+                if previous_ticket.tiene_marca_anulado and not new_item.tiene_marca_anulado:
+                    updates["tiene_marca_anulado"] = True
+                merged_item = new_item.model_copy(update=updates)
+                logger.info(
+                    "Reintento con zoom (series) corrigió %s%s -> %s%s (%s).",
+                    prev_serie,
+                    prev_numero,
+                    new_serie,
+                    new_numero,
+                    candidate_model,
+                )
+                return merged_item
+            return None
+
+        if focus == "price":
+            if new_item.valor_foto is not None and new_item.valor_foto > 0 and new_item.valor_foto != previous_ticket.valor_foto:
+                updates = {
+                    "valor_foto": new_item.valor_foto,
+                    "motor": zoom_motor,
+                    "confianza": max(previous_ticket.confianza, new_item.confianza),
+                }
+                logger.info(
+                    "Reintento con zoom (price) corrigió precio %s -> %s (%s).",
+                    previous_ticket.valor_foto,
+                    new_item.valor_foto,
+                    candidate_model,
+                )
+                return previous_ticket.model_copy(update=updates)
+            return None
+
+        # focus == "motivo"
+        motivo_changed = (new_item.motivo or "") != (previous_ticket.motivo or "")
+        nota_changed = (new_item.nota or "") != (previous_ticket.nota or "")
+        conf_improved = new_item.confianza > previous_ticket.confianza
+        if motivo_changed or nota_changed or conf_improved:
+            updates = {
+                "motivo": new_item.motivo or previous_ticket.motivo,
+                "nota": new_item.nota or previous_ticket.nota,
+                "observaciones": new_item.observaciones or previous_ticket.observaciones,
+                "confianza": max(previous_ticket.confianza, new_item.confianza),
+                "motor": zoom_motor,
+            }
+            if previous_ticket.tiene_marca_anulado and not new_item.tiene_marca_anulado:
+                updates["tiene_marca_anulado"] = True
+            logger.info(
+                "Reintento con zoom (motivo) actualizó %s/%s -> %s/%s (%s).",
+                previous_ticket.motivo,
+                previous_ticket.nota,
+                updates["motivo"],
+                updates["nota"],
+                candidate_model,
+            )
+            return previous_ticket.model_copy(update=updates)
+        return None
+
+    return None
 
 
 def infer_motivo_nota_from_text(combined_text: str) -> tuple[str | None, str | None]:

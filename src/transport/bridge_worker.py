@@ -14,7 +14,7 @@ from src.infrastructure.db_backend import create_backend_client
 from src.business.processor import AnnulmentProcessor, format_alert_message
 from src.business.puntos_venta import PuntoVenta
 from src.business.rules import is_primary_alert_schedule, resolve_alert_phones
-from src.extraction.vision import FALLBACK_GEMINI_MODELS
+from src.extraction.vision import FALLBACK_GEMINI_MODELS, HIGH_PRECISION_ESCALATION_MODEL
 from src.infrastructure.storage import AuditStorage
 from src.reporting import ReportService
 
@@ -672,6 +672,8 @@ def build_ready_config(settings: Settings) -> dict[str, Any]:
     wa_group_servired = next((name for name, z in wa_groups.items() if str(z) == "39628"), "")
     wa_group_multired = next((name for name, z in wa_groups.items() if str(z) == "39627"), "")
     gemini_models = list(FALLBACK_GEMINI_MODELS)
+    if HIGH_PRECISION_ESCALATION_MODEL not in gemini_models:
+        gemini_models.append(HIGH_PRECISION_ESCALATION_MODEL)
     if settings.gemini_model and settings.gemini_model not in gemini_models:
         gemini_models.insert(0, settings.gemini_model)
 

@@ -25,7 +25,7 @@ from src.core.models import (
 from src.business.puntos_venta import PuntosVentaCatalog, format_observacion
 from src.business.rules import _now_bogota, parse_cierre_datetime, validate_series_for_zona, validate_ticket_for_annulment
 from src.infrastructure.storage import AuditStorage, _UNSET, _norm_learning_pattern
-from src.extraction.vision import extract_ticket_info, extract_tickets_batch
+from src.extraction.vision import extract_ticket_info, extract_tickets_batch, retry_ticket_with_zoom
 
 logger = logging.getLogger(__name__)
 
@@ -295,10 +295,45 @@ class AnnulmentProcessor:
                 override_extraction=ticket,
                 persist=persist,
                 dry_run_override=dry_run_override,
+                is_multi_ticket=len(batch.formularios) > 1,
             )
             outcomes.append(outcome)
 
         return (outcomes, format_batch_whatsapp_reply(outcomes))
+
+    def _classify_zoom_retry_focus(
+        self,
+        extracted: ExtractedTicket,
+        lookup: LookupResult,
+        validation: Any,
+        *,
+        serie_zona_err: str | None = None,
+    ) -> str | None:
+        if lookup.already_annulled or lookup.closed:
+            return None
+        if serie_zona_err:
+            return "series"
+        serie = (extracted.serie or "").strip().upper()
+        numero = normalize_numero(extracted.numero or "")
+        if not serie or not numero:
+            return "series"
+        if lookup.not_found or not lookup.found:
+            return "series"
+        if self.settings.require_anulado_mark and not extracted.tiene_marca_anulado:
+            return "anulado_mark"
+        if not validation.ok:
+            reason_low = (validation.reason or "").lower()
+            if "precio" in reason_low:
+                return "price"
+            if (
+                extracted.confianza < self.settings.min_confidence
+                or "motivo" in reason_low
+                or "causal" in reason_low
+                or "bien impreso" in reason_low
+                or "día anterior al sorteo" in reason_low
+            ):
+                return "motivo"
+        return None
 
     def process_request(
         self,
@@ -313,6 +348,7 @@ class AnnulmentProcessor:
         persist: bool = True,
         require_price_match_override: bool | None = None,
         dry_run_override: bool | None = None,
+        is_multi_ticket: bool = False,
     ) -> ProcessOutcome:
         empresa = ZONA_NAMES.get(zona, zona)
 
@@ -383,10 +419,47 @@ class AnnulmentProcessor:
                 self._save(outcome, wa_message_id, grupo, remitente, foto_path, texto_mensaje)
             return outcome
 
+        zoom_retry_used = False
+        can_zoom_retry = (
+            foto_path is not None
+            and foto_path.exists()
+            and bool(self.settings.gemini_api_key)
+            and not is_multi_ticket
+            and (override_extraction is None or (override_extraction.motor or "") != "manual:web")
+        )
         serie = (extracted.serie or "").strip().upper()
         numero = normalize_numero(extracted.numero or "")
 
         serie_zona_err = validate_series_for_zona(serie, zona) if serie else None
+        if serie_zona_err and can_zoom_retry:
+            zoom_retry_used = True
+            retried = retry_ticket_with_zoom(
+                foto_path,
+                texto_mensaje,
+                focus="series",
+                previous_ticket=extracted,
+                api_key=self.settings.gemini_api_key,
+                model=self.settings.gemini_model,
+                zona=zona,
+                failure_reason=serie_zona_err,
+            )
+            if retried is not None:
+                cand_serie = (retried.serie or "").strip().upper()
+                cand_numero = normalize_numero(retried.numero or "")
+                cand_err = validate_series_for_zona(cand_serie, zona) if cand_serie else "sin serie"
+                if not cand_err and cand_numero:
+                    logger.info(
+                        "Zoom automático rescató serie por zona: %s%s -> %s%s",
+                        serie,
+                        numero,
+                        cand_serie,
+                        cand_numero,
+                    )
+                    extracted = retried
+                    serie = cand_serie
+                    numero = cand_numero
+                    serie_zona_err = None
+
         if serie_zona_err:
             outcome = ProcessOutcome(
                 estado="RECHAZADO",
@@ -471,19 +544,110 @@ class AnnulmentProcessor:
                     ):
                         self.storage.increment_learning_hit(int(learned_mot["id"]))
 
+        effective_require_price = (
+            self.settings.require_price_match
+            if require_price_match_override is None
+            else require_price_match_override
+        )
         validation = validate_ticket_for_annulment(
             extracted,
             lookup,
             zona=zona,
             min_confidence=self.settings.min_confidence,
-            require_price_match=(
-                self.settings.require_price_match
-                if require_price_match_override is None
-                else require_price_match_override
-            ),
+            require_price_match=effective_require_price,
             price_tolerance_cop=self.settings.price_tolerance_cop,
             require_anulado_mark=self.settings.require_anulado_mark,
         )
+
+        if not validation.ok and can_zoom_retry and not zoom_retry_used:
+            zoom_focus = self._classify_zoom_retry_focus(extracted, lookup, validation)
+            if zoom_focus is not None:
+                zoom_retry_used = True
+                retried = retry_ticket_with_zoom(
+                    foto_path,
+                    texto_mensaje,
+                    focus=zoom_focus,
+                    previous_ticket=extracted,
+                    api_key=self.settings.gemini_api_key,
+                    model=self.settings.gemini_model,
+                    zona=zona,
+                    failure_reason=validation.reason,
+                )
+                if retried is not None:
+                    prev_serie, prev_numero = serie, numero
+                    new_serie = (retried.serie or "").strip().upper()
+                    new_numero = normalize_numero(retried.numero or "")
+                    extracted = retried
+                    serie = new_serie
+                    numero = new_numero
+                    series_changed = bool(new_serie and new_numero and (new_serie != prev_serie or new_numero != prev_numero))
+                    if series_changed:
+                        new_zone_err = validate_series_for_zona(new_serie, zona)
+                        if new_zone_err:
+                            outcome = ProcessOutcome(
+                                estado="RECHAZADO",
+                                zona=zona,
+                                empresa=empresa,
+                                serie=new_serie,
+                                numero=new_numero,
+                                motivo=extracted.motivo or "",
+                                nota=extracted.nota or "",
+                                observaciones=extracted.observaciones or "",
+                                detalle=new_zone_err,
+                            )
+                            outcome.reply_text = format_whatsapp_reply(outcome)
+                            if persist:
+                                self._save(outcome, wa_message_id, grupo, remitente, foto_path, texto_mensaje)
+                            return outcome
+                        existing_code = self.storage.get_annulled_code(zona, new_serie, new_numero)
+                        if existing_code is not None:
+                            outcome = ProcessOutcome(
+                                estado="DUPLICADO",
+                                zona=zona,
+                                empresa=empresa,
+                                serie=new_serie,
+                                numero=new_numero,
+                                motivo=extracted.motivo or "",
+                                nota=extracted.nota or "",
+                                codigo_generado=existing_code,
+                                detalle=f"El formulario {new_serie}{new_numero} ya fue anulado por el bot (Código: {existing_code or 'registrado'}).",
+                            )
+                            outcome.reply_text = format_whatsapp_reply(outcome)
+                            if persist:
+                                self._save(outcome, wa_message_id, grupo, remitente, foto_path, texto_mensaje)
+                            return outcome
+                        try:
+                            lookup = self.client.buscar_formulario(zona=zona, serie=new_serie, numero=new_numero)
+                        except Exception as exc:
+                            outcome = ProcessOutcome(
+                                estado="ERROR",
+                                zona=zona,
+                                empresa=empresa,
+                                serie=new_serie,
+                                numero=new_numero,
+                                detalle=f"Error consultando el aplicativo: {exc}",
+                            )
+                            outcome.reply_text = format_whatsapp_reply(outcome)
+                            if persist:
+                                self._save(outcome, wa_message_id, grupo, remitente, foto_path, texto_mensaje)
+                            return outcome
+
+                    validation = validate_ticket_for_annulment(
+                        extracted,
+                        lookup,
+                        zona=zona,
+                        min_confidence=self.settings.min_confidence,
+                        require_price_match=effective_require_price,
+                        price_tolerance_cop=self.settings.price_tolerance_cop,
+                        require_anulado_mark=self.settings.require_anulado_mark,
+                    )
+                    if validation.ok:
+                        logger.info(
+                            "Reintento automático con zoom (%s) rescató y aprobó %s%s.",
+                            zoom_focus,
+                            serie,
+                            numero,
+                        )
 
         if not validation.ok:
             outcome = ProcessOutcome(

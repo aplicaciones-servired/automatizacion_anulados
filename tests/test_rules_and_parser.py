@@ -708,8 +708,24 @@ class VisionFailoverTests(unittest.TestCase):
                         "es_anulacion": True,
                         "explicacion": "Dos tiquetes",
                         "formularios": [
-                            {"serie": "G1S", "numero": "0005083322", "confianza": 0.9, "tiene_marca_anulado": False},
-                            {"serie": "G1S", "numero": "0005083323", "confianza": 0.9, "tiene_marca_anulado": False},
+                            {
+                                "serie": "G1S",
+                                "numero": "0005083322",
+                                "motivo": "BIEN IMPRESO",
+                                "nota": "Otros",
+                                "valor_foto": 6000,
+                                "confianza": 0.9,
+                                "tiene_marca_anulado": False,
+                            },
+                            {
+                                "serie": "G1S",
+                                "numero": "0005083323",
+                                "motivo": "BIEN IMPRESO",
+                                "nota": "Otros",
+                                "valor_foto": 6000,
+                                "confianza": 0.9,
+                                "tiene_marca_anulado": False,
+                            },
                         ],
                     }
                 )
@@ -901,6 +917,123 @@ class VisionFailoverTests(unittest.TestCase):
                 safe_batch = extract_batch_with_gemini(img_path, "", api_key="test-key", model="gemini-3.5-flash-lite")
             self.assertEqual(safe_batch.motor, "gemini:gemini-3.5-flash-lite")
             self.assertEqual(safe_batch.formularios[0].serie, "G1S")
+
+    def test_high_resolution_and_hydrogen_low_confidence_escalates_to_carbon(self) -> None:
+        from src.extraction.vision import extract_batch_with_gemini
+
+        with tempfile.TemporaryDirectory() as tmp:
+            img_path = Path(tmp) / "hydrogen_escalate.jpg"
+            Image.new("RGB", (200, 300), color=(240, 240, 240)).save(img_path)
+
+            hydrogen_weak = MagicMock(status_code=200)
+            hydrogen_weak.json.return_value = {
+                "output_text": json.dumps(
+                    {
+                        "es_anulacion": True,
+                        "explicacion": "Letra muy difícil",
+                        "formularios": [
+                            {
+                                "serie": "G1M",
+                                "numero": "0005802986",
+                                "motivo": "MAL IMPRESO",
+                                "nota": "",
+                                "observaciones": "",
+                                "valor_foto": 3332,
+                                "confianza": 0.55,
+                                "tiene_marca_anulado": True,
+                            }
+                        ],
+                    }
+                )
+            }
+            carbon_clear = MagicMock(status_code=200)
+            carbon_clear.json.return_value = {
+                "output_text": json.dumps(
+                    {
+                        "es_anulacion": True,
+                        "explicacion": "Se acabó el rollo",
+                        "formularios": [
+                            {
+                                "serie": "G1M",
+                                "numero": "0005802986",
+                                "motivo": "MAL IMPRESO",
+                                "nota": "Impresion incompleta (termino de rollo)",
+                                "observaciones": "ACABO ROLLO",
+                                "valor_foto": 3332,
+                                "confianza": 0.96,
+                                "tiene_marca_anulado": True,
+                            }
+                        ],
+                    }
+                )
+            }
+
+            with patch("src.extraction.vision.requests.post", side_effect=[hydrogen_weak, carbon_clear]) as mock_post:
+                batch = extract_batch_with_gemini(img_path, "", api_key="test-key", model="gemini-4-hydrogen")
+
+            self.assertEqual(mock_post.call_count, 2)
+            pass1_json = mock_post.call_args_list[0].kwargs["json"]
+            pass1_imgs = [p for p in pass1_json["input"] if p.get("type") == "image"]
+            self.assertEqual(pass1_imgs[0]["resolution"], "high")
+            self.assertEqual(pass1_imgs[1]["resolution"], "low")
+            self.assertEqual(pass1_json["model"], "gemini-4-hydrogen")
+
+            carbon_json = mock_post.call_args_list[1].kwargs["json"]
+            self.assertEqual(carbon_json["model"], "gemini-4-carbon")
+            self.assertEqual(batch.motor, "gemini:gemini-4-carbon")
+            self.assertEqual(batch.formularios[0].nota, "Impresion incompleta (termino de rollo)")
+
+            # Si gemini-4-carbon falla con 503 o 404, conserva la lectura de gemini-4-hydrogen sin excepción
+            for err_code in (503, 404):
+                reset_gemini_model_cooldowns()
+                err_resp = MagicMock(status_code=err_code, text='{"error":{"message":"unavailable"}}')
+                with patch("src.extraction.vision.requests.post", side_effect=[hydrogen_weak, err_resp]):
+                    safe_batch = extract_batch_with_gemini(img_path, "", api_key="test-key", model="gemini-4-hydrogen")
+                self.assertEqual(safe_batch.motor, "gemini:gemini-4-hydrogen")
+                self.assertEqual(safe_batch.formularios[0].serie, "G1M")
+
+    def test_second_pass_escalates_suspicious_diagonal_trace_to_carbon(self) -> None:
+        from src.extraction.vision import _verify_anulado_mark_with_gemini
+
+        with tempfile.TemporaryDirectory() as tmp:
+            img_path = Path(tmp) / "diagonal_trace.jpg"
+            Image.new("RGB", (200, 300), color=(240, 240, 240)).save(img_path)
+
+            hydrogen_unsure = MagicMock(status_code=200)
+            hydrogen_unsure.json.return_value = {
+                "output_text": json.dumps(
+                    {
+                        "manuscritos_visibles": "Dora Gomez, firma o rubrica en diagonal sobre la tabla",
+                        "texto_marca_anulado": "",
+                        "tiene_marca_anulado": False,
+                    }
+                )
+            }
+            carbon_confirmed = MagicMock(status_code=200)
+            carbon_confirmed.json.return_value = {
+                "output_text": json.dumps(
+                    {
+                        "manuscritos_visibles": "Dora Gomez, Anulado en cursiva vertical",
+                        "texto_marca_anulado": "Anulado",
+                        "tiene_marca_anulado": True,
+                    }
+                )
+            }
+
+            with patch("src.extraction.vision.requests.post", side_effect=[hydrogen_unsure, carbon_confirmed]) as mock_post:
+                ok, evidence = _verify_anulado_mark_with_gemini(
+                    img_path,
+                    api_key="test-key",
+                    preferred_model="gemini-4-hydrogen",
+                )
+
+            self.assertEqual(mock_post.call_count, 2)
+            pass2_imgs = [p for p in mock_post.call_args_list[0].kwargs["json"]["input"] if p.get("type") == "image"]
+            self.assertEqual(len(pass2_imgs), 3)
+            self.assertTrue(all(p.get("resolution") == "high" for p in pass2_imgs))
+            self.assertEqual(mock_post.call_args_list[1].kwargs["json"]["model"], "gemini-4-carbon")
+            self.assertTrue(ok)
+            self.assertEqual(evidence, "Anulado")
 
 
 class NonAnnulmentIgnoreTests(unittest.TestCase):
@@ -4106,6 +4239,275 @@ class DirectWebInsertTests(unittest.TestCase):
                 processor,
             )
             self.assertEqual(err_zone["type"], "error")
+
+
+class ZoomRetryTests(unittest.TestCase):
+    def setUp(self) -> None:
+        reset_gemini_model_cooldowns()
+
+    def tearDown(self) -> None:
+        reset_gemini_model_cooldowns()
+
+    def test_prepare_zoom_crops_returns_three_views_for_all_focus_modes(self) -> None:
+        import io
+        from src.extraction.vision import prepare_zoom_crops_jpeg_bytes
+
+        with tempfile.TemporaryDirectory() as tmp:
+            img_path = Path(tmp) / "ticket.jpg"
+            Image.new("RGB", (600, 1000), color=(240, 240, 240)).save(img_path)
+            for focus in ("series", "anulado_mark", "price", "motivo"):
+                views = prepare_zoom_crops_jpeg_bytes(img_path, focus)
+                self.assertEqual(len(views), 3, msg=f"Focus {focus} debe generar 3 vistas")
+                for raw in views:
+                    with Image.open(io.BytesIO(raw)) as parsed_img:
+                        self.assertEqual(parsed_img.format, "JPEG")
+                        self.assertGreater(parsed_img.size[0], 0)
+                        self.assertGreater(parsed_img.size[1], 0)
+
+    def test_processor_zoom_retry_rescues_misread_series_not_found_in_oracle(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            foto = tmp_path / "ticket.jpg"
+            Image.new("RGB", (200, 300), color=(240, 240, 240)).save(foto)
+
+            settings = _load_isolated_settings(tmp_path)
+            object.__setattr__(settings, "dry_run", False)
+            object.__setattr__(settings, "gemini_api_key", "test-key")
+
+            misread = ExtractedTicket(
+                es_anulacion=True,
+                tiene_marca_anulado=True,
+                serie="G1S",
+                numero="0005123458",
+                motivo="MAL IMPRESO",
+                nota="Impresion incompleta (termino de rollo)",
+                valor_foto=3000,
+                confianza=0.90,
+                motor="gemini:gemini-4-hydrogen",
+            )
+            corrected = misread.model_copy(
+                update={"numero": "0005123453", "motor": "gemini:gemini-4-hydrogen+zoom:gemini-4-carbon"}
+            )
+
+            client = MagicMock()
+            client.buscar_formulario.side_effect = [
+                LookupResult(found=False, not_found=True, zona="39628", serie="G1S", numero="0005123458"),
+                LookupResult(
+                    found=True,
+                    can_annul=True,
+                    zona="39628",
+                    serie="G1S",
+                    numero="0005123453",
+                    serie_completa="G1S0005123453",
+                    fecha_sorteo="30/11/2099",
+                    hora_final="23:00:00",
+                    valor=3000.0,
+                ),
+            ]
+            client.registrar_anulacion.return_value = (True, "32001", {}, "OK")
+
+            proc = AnnulmentProcessor(settings=settings, client=client, storage=AuditStorage(tmp_path / "t.db"))
+            with patch("src.business.processor.retry_ticket_with_zoom", return_value=corrected) as mock_zoom:
+                outcome = proc.process_request(
+                    zona="39628",
+                    grupo="SERVIRED",
+                    remitente="Ana",
+                    texto_mensaje="",
+                    foto_path=foto,
+                    override_extraction=misread,
+                )
+
+            self.assertEqual(mock_zoom.call_count, 1)
+            self.assertEqual(mock_zoom.call_args.kwargs["focus"], "series")
+            self.assertEqual(outcome.estado, "ANULADO")
+            self.assertEqual(outcome.serie, "G1S")
+            self.assertEqual(outcome.numero, "0005123453")
+            self.assertEqual(outcome.codigo_generado, "32001")
+
+    def test_processor_zoom_retry_rescues_missing_anulado_mark(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            foto = tmp_path / "ticket.jpg"
+            Image.new("RGB", (200, 300), color=(240, 240, 240)).save(foto)
+
+            settings = _load_isolated_settings(tmp_path)
+            object.__setattr__(settings, "dry_run", False)
+            object.__setattr__(settings, "gemini_api_key", "test-key")
+            object.__setattr__(settings, "require_anulado_mark", True)
+
+            unmarked = ExtractedTicket(
+                es_anulacion=True,
+                tiene_marca_anulado=False,
+                serie="G1M",
+                numero="0005802986",
+                motivo="MAL IMPRESO",
+                nota="Impresion incompleta (termino de rollo)",
+                valor_foto=3332,
+                confianza=0.95,
+                motor="gemini:gemini-4-hydrogen",
+            )
+            marked = unmarked.model_copy(
+                update={"tiene_marca_anulado": True, "motor": "gemini:gemini-4-hydrogen+zoom:gemini-4-carbon"}
+            )
+
+            client = MagicMock()
+            client.buscar_formulario.return_value = LookupResult(
+                found=True,
+                can_annul=True,
+                zona="39627",
+                serie="G1M",
+                numero="0005802986",
+                serie_completa="G1M0005802986",
+                fecha_sorteo="30/11/2099",
+                hora_final="23:00:00",
+                valor=3332.0,
+            )
+            client.registrar_anulacion.return_value = (True, "32002", {}, "OK")
+
+            proc = AnnulmentProcessor(settings=settings, client=client, storage=AuditStorage(tmp_path / "t.db"))
+            with patch("src.business.processor.retry_ticket_with_zoom", return_value=marked) as mock_zoom:
+                outcome = proc.process_request(
+                    zona="39627",
+                    grupo="MULTIRED",
+                    remitente="Dora",
+                    texto_mensaje="",
+                    foto_path=foto,
+                    override_extraction=unmarked,
+                )
+
+            self.assertEqual(mock_zoom.call_count, 1)
+            self.assertEqual(mock_zoom.call_args.kwargs["focus"], "anulado_mark")
+            self.assertEqual(outcome.estado, "ANULADO")
+            self.assertEqual(outcome.codigo_generado, "32002")
+
+    def test_processor_zoom_retry_rescues_price_mismatch_without_leaking_oracle_price(self) -> None:
+        from src.extraction.vision import _build_zoom_retry_prompt
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            foto = tmp_path / "ticket.jpg"
+            Image.new("RGB", (200, 300), color=(240, 240, 240)).save(foto)
+
+            settings = _load_isolated_settings(tmp_path)
+            object.__setattr__(settings, "dry_run", False)
+            object.__setattr__(settings, "gemini_api_key", "test-key")
+
+            wrong_price = ExtractedTicket(
+                es_anulacion=True,
+                tiene_marca_anulado=True,
+                serie="G1S",
+                numero="0003061885",
+                motivo="BIEN IMPRESO",
+                nota="Error en el valor del formulario",
+                valor_foto=2000,
+                confianza=0.92,
+                motor="gemini:gemini-4-hydrogen",
+            )
+            fixed_price = wrong_price.model_copy(
+                update={"valor_foto": 12000, "motor": "gemini:gemini-4-hydrogen+zoom:gemini-4-carbon"}
+            )
+
+            prompt_text, _ = _build_zoom_retry_prompt(
+                focus="price",
+                previous_ticket=wrong_price,
+                message_text="",
+                zona="39628",
+                failure_reason="El precio leído en la foto ($2.000) no coincide. Por favor verifique y vuelva a enviarlo.",
+                learning_context="",
+            )
+            self.assertNotIn("12000", prompt_text)
+            self.assertNotIn("12.000", prompt_text)
+            self.assertIn("2.000", prompt_text)
+
+            client = MagicMock()
+            client.buscar_formulario.return_value = LookupResult(
+                found=True,
+                can_annul=True,
+                zona="39628",
+                serie="G1S",
+                numero="0003061885",
+                serie_completa="G1S0003061885",
+                fecha_sorteo="30/11/2099",
+                hora_final="23:00:00",
+                valor=12000.0,
+            )
+            client.registrar_anulacion.return_value = (True, "32003", {}, "OK")
+
+            proc = AnnulmentProcessor(settings=settings, client=client, storage=AuditStorage(tmp_path / "t.db"))
+            with patch("src.business.processor.retry_ticket_with_zoom", return_value=fixed_price) as mock_zoom:
+                outcome = proc.process_request(
+                    zona="39628",
+                    grupo="SERVIRED",
+                    remitente="Daniel",
+                    texto_mensaje="",
+                    foto_path=foto,
+                    override_extraction=wrong_price,
+                )
+
+            self.assertEqual(mock_zoom.call_count, 1)
+            self.assertEqual(mock_zoom.call_args.kwargs["focus"], "price")
+            self.assertEqual(outcome.estado, "ANULADO")
+            self.assertEqual(outcome.codigo_generado, "32003")
+
+    def test_processor_zoom_retry_skipped_for_closed_or_already_annulled(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            foto = tmp_path / "ticket.jpg"
+            Image.new("RGB", (200, 300), color=(240, 240, 240)).save(foto)
+
+            settings = _load_isolated_settings(tmp_path)
+            object.__setattr__(settings, "dry_run", False)
+            object.__setattr__(settings, "gemini_api_key", "test-key")
+
+            ticket = ExtractedTicket(
+                es_anulacion=True,
+                tiene_marca_anulado=True,
+                serie="G1S",
+                numero="0005083322",
+                motivo="BIEN IMPRESO",
+                nota="Error en el valor del formulario",
+                valor_foto=8000,
+                confianza=0.95,
+                motor="gemini:gemini-4-hydrogen",
+            )
+
+            for lookup in (
+                LookupResult(
+                    found=True,
+                    closed=True,
+                    can_annul=False,
+                    zona="39628",
+                    serie="G1S",
+                    numero="0005083322",
+                    loteria="VALLE",
+                    fecha_sorteo="01/01/2026",
+                    hora_final="10:00:00",
+                    valor=8000.0,
+                ),
+                LookupResult(
+                    found=True,
+                    already_annulled=True,
+                    existing_codigo="29999",
+                    can_annul=False,
+                    zona="39628",
+                    serie="G1S",
+                    numero="0005083322",
+                    valor=8000.0,
+                ),
+            ):
+                client = MagicMock()
+                client.buscar_formulario.return_value = lookup
+                proc = AnnulmentProcessor(settings=settings, client=client, storage=AuditStorage(tmp_path / f"{lookup.closed}.db"))
+                with patch("src.business.processor.retry_ticket_with_zoom") as mock_zoom:
+                    proc.process_request(
+                        zona="39628",
+                        grupo="SERVIRED",
+                        remitente="Ana",
+                        texto_mensaje="",
+                        foto_path=foto,
+                        override_extraction=ticket,
+                    )
+                self.assertEqual(mock_zoom.call_count, 0)
 
 
 if __name__ == "__main__":
