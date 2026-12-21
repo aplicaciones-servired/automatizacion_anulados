@@ -1035,6 +1035,54 @@ class VisionFailoverTests(unittest.TestCase):
             self.assertTrue(ok)
             self.assertEqual(evidence, "Anulado")
 
+    def test_generation_config_sets_minimal_for_lite_and_low_for_hydrogen_with_system_instruction(self) -> None:
+        from src.extraction.vision import _GEMINI_PROMPT, extract_batch_with_gemini, retry_ticket_with_zoom
+
+        with tempfile.TemporaryDirectory() as tmp:
+            img_path = Path(tmp) / "tokens.jpg"
+            Image.new("RGB", (200, 300), color=(240, 240, 240)).save(img_path)
+
+            valid_resp = self._valid_gemini_response()
+            with patch("src.extraction.vision.requests.post", return_value=valid_resp) as mock_lite:
+                extract_batch_with_gemini(img_path, "hola", api_key="test-key", model="gemini-3.5-flash-lite")
+            lite_payload = mock_lite.call_args.kwargs["json"]
+            self.assertEqual(lite_payload["generation_config"], {"thinking_level": "minimal"})
+            self.assertEqual(lite_payload["system_instruction"], _GEMINI_PROMPT)
+            self.assertNotIn(_GEMINI_PROMPT, lite_payload["input"][0]["text"])
+
+            with patch("src.extraction.vision.requests.post", return_value=valid_resp) as mock_h2:
+                extract_batch_with_gemini(img_path, "hola", api_key="test-key", model="gemini-4-hydrogen")
+            h2_payload = mock_h2.call_args.kwargs["json"]
+            self.assertEqual(h2_payload["generation_config"], {"thinking_level": "low"})
+            self.assertEqual(h2_payload["system_instruction"], _GEMINI_PROMPT)
+            self.assertNotIn(_GEMINI_PROMPT, h2_payload["input"][0]["text"])
+
+            prev = ExtractedTicket(
+                es_anulacion=True,
+                tiene_marca_anulado=True,
+                serie="G1M",
+                numero="0005802988",
+                motivo="MAL IMPRESO",
+                nota="Impresion incompleta (termino de rollo)",
+                valor_foto=3332,
+                confianza=0.9,
+                motor="gemini:gemini-3.5-flash-lite",
+            )
+            with patch("src.extraction.vision.requests.post", return_value=valid_resp) as mock_zoom:
+                retry_ticket_with_zoom(
+                    img_path,
+                    "",
+                    focus="series",
+                    previous_ticket=prev,
+                    api_key="test-key",
+                    model="gemini-3.5-flash-lite",
+                    zona="39627",
+                )
+            zoom_payload = mock_zoom.call_args.kwargs["json"]
+            self.assertEqual(zoom_payload["model"], "gemini-4-hydrogen")
+            self.assertEqual(zoom_payload["generation_config"], {"thinking_level": "low"})
+            self.assertEqual(zoom_payload["system_instruction"], _GEMINI_PROMPT)
+
 
 class NonAnnulmentIgnoreTests(unittest.TestCase):
     def test_ignores_lottery_devolucion_text_without_reply(self) -> None:

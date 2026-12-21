@@ -896,6 +896,14 @@ Revisa con especial atencion toda el area del papel (parte superior, parte media
 Primero transcribe en `manuscritos_visibles` todos los textos manuscritos o rayones con letras que observes sobre la colilla, luego llena `texto_marca_anulado` con la palabra encontrada (o "" si realmente no hay ninguna) y responde `tiene_marca_anulado`."""
 
 
+def _generation_config_for_model(model: str) -> dict[str, str]:
+    """Ajusta `thinking_level` al mínimo efectivo para ahorrar tokens en OCR/JSON."""
+    low = (model or "").lower()
+    if "lite" in low or "3.6-flash" in low:
+        return {"thinking_level": "minimal"}
+    return {"thinking_level": "low"}
+
+
 def _verify_anulado_mark_with_gemini(
     image_path: Path,
     *,
@@ -924,8 +932,10 @@ def _verify_anulado_mark_with_gemini(
         payload = {
             "model": candidate_model,
             "store": False,
+            "system_instruction": _ANULADO_MARK_CHECK_PROMPT,
+            "generation_config": _generation_config_for_model(candidate_model),
             "input": [
-                {"type": "text", "text": _ANULADO_MARK_CHECK_PROMPT},
+                {"type": "text", "text": "Inspecciona las 3 vistas adjuntas y responde en JSON."},
                 *(
                     {"type": "image", "data": b64_img, "mime_type": "image/jpeg", "resolution": "high"}
                     for b64_img in b64_views
@@ -974,7 +984,11 @@ def _verify_anulado_mark_with_gemini(
                     and _has_suspicious_handwritten_trace(handwritten)
                 ):
                     tried_carbon = True
-                    carbon_payload = dict(payload, model=HIGH_PRECISION_ESCALATION_MODEL)
+                    carbon_payload = dict(
+                        payload,
+                        model=HIGH_PRECISION_ESCALATION_MODEL,
+                        generation_config=_generation_config_for_model(HIGH_PRECISION_ESCALATION_MODEL),
+                    )
                     try:
                         carbon_resp = requests.post(
                             "https://generativelanguage.googleapis.com/v1beta/interactions",
@@ -1102,12 +1116,15 @@ def _escalate_batch_with_strong_model(
         "Api-Revision": "2026-05-20",
     }
 
+    dynamic_prompt = prompt.removeprefix(_GEMINI_PROMPT).lstrip() or prompt
     for strong_model in candidates:
         payload = {
             "model": strong_model,
             "store": False,
+            "system_instruction": _GEMINI_PROMPT,
+            "generation_config": _generation_config_for_model(strong_model),
             "input": [
-                {"type": "text", "text": prompt},
+                {"type": "text", "text": dynamic_prompt},
                 {"type": "image", "data": b64_focused, "mime_type": "image/jpeg", "resolution": "high"},
                 {"type": "image", "data": b64_watermark, "mime_type": "image/jpeg", "resolution": "low"},
             ],
@@ -1175,9 +1192,11 @@ def extract_batch_with_gemini(
     watermark_bytes = prepare_watermark_check_jpeg_bytes(image_path)
     b64_watermark = base64.b64encode(watermark_bytes).decode("ascii")
 
-    prompt = f"{_GEMINI_PROMPT}\n\nTexto del mensaje en WhatsApp:\n{message_text.strip() or '(sin texto adicional)'}"
+    dynamic_prompt = f"Texto del mensaje en WhatsApp:\n{message_text.strip() or '(sin texto adicional)'}"
     if learning_context and learning_context.strip():
-        prompt = f"{prompt}\n\nMemoria y reglas aprendidas de casos reales previos:\n{learning_context.strip()}"
+        dynamic_prompt = (
+            f"{dynamic_prompt}\n\nMemoria y reglas aprendidas de casos reales previos:\n{learning_context.strip()}"
+        )
     headers = {
         "x-goog-api-key": api_key,
         "Content-Type": "application/json",
@@ -1189,8 +1208,10 @@ def extract_batch_with_gemini(
         payload = {
             "model": candidate_model,
             "store": False,
+            "system_instruction": _GEMINI_PROMPT,
+            "generation_config": _generation_config_for_model(candidate_model),
             "input": [
-                {"type": "text", "text": prompt},
+                {"type": "text", "text": dynamic_prompt},
                 {"type": "image", "data": b64_img, "mime_type": "image/jpeg", "resolution": "high"},
                 {"type": "image", "data": b64_watermark, "mime_type": "image/jpeg", "resolution": "low"},
             ],
@@ -1226,7 +1247,7 @@ def extract_batch_with_gemini(
                 if "lite" in candidate_model.lower() and _needs_strong_model_escalation(batch):
                     batch, effective_model = _escalate_batch_with_strong_model(
                         image_path,
-                        prompt,
+                        dynamic_prompt,
                         api_key=api_key,
                         current_model=candidate_model,
                         message_text=message_text,
@@ -1238,7 +1259,7 @@ def extract_batch_with_gemini(
                 ):
                     batch, effective_model = _escalate_batch_with_strong_model(
                         image_path,
-                        prompt,
+                        dynamic_prompt,
                         api_key=api_key,
                         current_model=candidate_model,
                         message_text=message_text,
@@ -1504,9 +1525,8 @@ def retry_ticket_with_zoom(
         return None
 
     ordered = _ordered_models_with_cooldown(model)
-    now = time.monotonic()
     candidates: list[str] = []
-    if _MODEL_COOLDOWN_UNTIL.get(HIGH_PRECISION_ESCALATION_MODEL, 0.0) <= now:
+    if model == HIGH_PRECISION_ESCALATION_MODEL:
         candidates.append(HIGH_PRECISION_ESCALATION_MODEL)
     for m in [*[x for x in ordered if "lite" not in x.lower()], *[x for x in ordered if "lite" in x.lower()]]:
         if m not in candidates:
@@ -1522,6 +1542,12 @@ def retry_ticket_with_zoom(
         failure_reason=failure_reason,
         learning_context=learning_context,
     )
+    if focus == "anulado_mark":
+        sys_instruction = prompt
+        user_text = "Inspecciona las 3 vistas con zoom adjuntas y responde en JSON."
+    else:
+        sys_instruction = _GEMINI_PROMPT
+        user_text = prompt.removeprefix(_GEMINI_PROMPT).lstrip() or prompt
     image_parts = [
         {
             "type": "image",
@@ -1544,7 +1570,9 @@ def retry_ticket_with_zoom(
         payload = {
             "model": candidate_model,
             "store": False,
-            "input": [{"type": "text", "text": prompt}, *image_parts],
+            "system_instruction": sys_instruction,
+            "generation_config": _generation_config_for_model(candidate_model),
+            "input": [{"type": "text", "text": user_text}, *image_parts],
             "response_format": {
                 "type": "text",
                 "mime_type": "application/json",
