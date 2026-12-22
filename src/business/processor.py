@@ -24,7 +24,12 @@ from src.core.models import (
 )
 from src.business.puntos_venta import PuntosVentaCatalog, format_observacion
 from src.business.rules import _now_bogota, parse_cierre_datetime, validate_series_for_zona, validate_ticket_for_annulment
-from src.infrastructure.storage import AuditStorage, _UNSET, _norm_learning_pattern
+from src.infrastructure.storage import (
+    AuditStorage,
+    _UNSET,
+    _norm_learning_pattern,
+    is_visual_dependent_motivo_pattern,
+)
 from src.extraction.vision import extract_ticket_info, extract_tickets_batch, retry_ticket_with_zoom
 
 logger = logging.getLogger(__name__)
@@ -522,27 +527,34 @@ class AnnulmentProcessor:
                 updates: dict[str, str] = {}
                 mot_rule = str(learned_mot.get("motivo") or "").strip()
                 nota_rule = str(learned_mot.get("nota") or "").strip()
+                patron_rule = str(learned_mot.get("patron") or "").strip()
                 is_manual_rule = str(learned_mot.get("origen") or "").lower() == "manual"
-                if is_manual_rule:
-                    if mot_rule:
-                        updates["motivo"] = mot_rule
-                    if nota_rule:
-                        updates["nota"] = nota_rule
-                    if updates:
-                        extracted = extracted.model_copy(update=updates)
-                    self.storage.increment_learning_hit(int(learned_mot["id"]))
-                else:
-                    if not extracted.motivo and mot_rule:
-                        updates["motivo"] = mot_rule
-                    if not extracted.nota and nota_rule:
-                        updates["nota"] = nota_rule
-                    if updates:
-                        extracted = extracted.model_copy(update=updates)
+                preserve_visual_no_impreso = (
+                    (extracted.motivo or "").strip().upper() == "NO IMPRESO"
+                    and is_visual_dependent_motivo_pattern(patron_rule)
+                    and mot_rule.upper() != "NO IMPRESO"
+                )
+                if not preserve_visual_no_impreso:
+                    if is_manual_rule:
+                        if mot_rule:
+                            updates["motivo"] = mot_rule
+                        if nota_rule:
+                            updates["nota"] = nota_rule
+                        if updates:
+                            extracted = extracted.model_copy(update=updates)
                         self.storage.increment_learning_hit(int(learned_mot["id"]))
-                    elif (extracted.motivo or "").strip().upper() == mot_rule.upper() and (
-                        (extracted.nota or "").strip().lower() == nota_rule.lower() or not nota_rule
-                    ):
-                        self.storage.increment_learning_hit(int(learned_mot["id"]))
+                    else:
+                        if not extracted.motivo and mot_rule:
+                            updates["motivo"] = mot_rule
+                        if not extracted.nota and nota_rule:
+                            updates["nota"] = nota_rule
+                        if updates:
+                            extracted = extracted.model_copy(update=updates)
+                            self.storage.increment_learning_hit(int(learned_mot["id"]))
+                        elif (extracted.motivo or "").strip().upper() == mot_rule.upper() and (
+                            (extracted.nota or "").strip().lower() == nota_rule.lower() or not nota_rule
+                        ):
+                            self.storage.increment_learning_hit(int(learned_mot["id"]))
 
         effective_require_price = (
             self.settings.require_price_match
@@ -829,7 +841,7 @@ class AnnulmentProcessor:
 
             if estado == "ANULADO" and motivo and nota:
                 phrase = _extract_clean_motivo_phrase(texto_mensaje)
-                if phrase:
+                if phrase and not is_visual_dependent_motivo_pattern(phrase):
                     self.storage.upsert_learning(
                         tipo="motivo_patron",
                         origen="auto",

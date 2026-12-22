@@ -2174,6 +2174,112 @@ class LearningMemoryTests(unittest.TestCase):
             self.assertIn("TIENDA DON PEDRO CARBONERO", ctx)
             self.assertIn("SE TRABARON LOS ENGRANAJES", ctx)
 
+    def test_no_impreso_not_poisoned_by_auto_learned_no_imprimio_rule(self) -> None:
+        import sqlite3
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            db_path = tmp_path / "poison.db"
+            settings = _load_isolated_settings(tmp_path)
+            object.__setattr__(settings, "dry_run", False)
+
+            storage = AuditStorage(db_path)
+            client = MagicMock()
+            client.buscar_formulario.return_value = LookupResult(
+                found=True,
+                can_annul=True,
+                zona="39627",
+                serie="G1M",
+                numero="0005590432",
+                serie_completa="G1M0005590432",
+                fecha_sorteo="31/12/2099",
+                hora_final="23:00:00",
+                valor=3000.0,
+            )
+            client.registrar_anulacion.return_value = (True, "32568", {}, "OK")
+            proc = AnnulmentProcessor(settings=settings, client=client, storage=storage)
+
+            # 1) Un tiquete MAL IMPRESO con texto "no imprimio" NO debe auto-aprender regla "NO IMPRIMIO"
+            proc.process_request(
+                zona="39627",
+                grupo="MULTIRED",
+                remitente="Ana",
+                texto_mensaje="no imprimio",
+                override_extraction=ExtractedTicket(
+                    es_anulacion=True,
+                    tiene_marca_anulado=True,
+                    serie="G1M",
+                    numero="0005590432",
+                    motivo="MAL IMPRESO",
+                    nota="Informacion incompleta",
+                    observaciones="NO IMPRIMIO",
+                    valor_foto=3000,
+                    confianza=0.95,
+                ),
+                wa_message_id="poison-check-1",
+                persist=True,
+            )
+            self.assertIsNone(storage.find_motivo_pattern("no imprimio", "39627", record_hit=False))
+
+            # 2) Una regla auto-aprendida antigua en SQLite debe desactivarse automáticamente al reabrir AuditStorage
+            conn = sqlite3.connect(db_path)
+            conn.execute(
+                """
+                INSERT INTO aprendizaje (created_at, updated_at, tipo, origen, zona, patron, valor_objetivo, etiqueta, hits, activo)
+                VALUES ('2026-12-01T00:00:00', '2026-12-01T00:00:00', 'motivo_patron', 'auto', '39627', 'NO IMPRIMIO', 'MAL IMPRESO|Informacion incompleta', 'Auto-aprendido', 5, 1)
+                """
+            )
+            conn.commit()
+            conn.close()
+
+            reopened = AuditStorage(db_path)
+            self.assertIsNone(reopened.find_motivo_pattern("NO IMPRIMIO", "39627", record_hit=False))
+            self.assertNotIn("NO IMPRIMIO", reopened.build_gemini_learning_context("39627"))
+
+            # 3) Incluso con una regla MANUAL "NO IMPRIMIO" -> MAL IMPRESO, un tiquete NO IMPRESO por visión se preserva
+            reopened.upsert_learning(
+                tipo="motivo_patron",
+                origen="manual",
+                zona="39627",
+                patron="NO IMPRIMIO",
+                valor_objetivo="MAL IMPRESO|Informacion incompleta",
+                etiqueta="Manual",
+            )
+            client.buscar_formulario.return_value = LookupResult(
+                found=True,
+                can_annul=True,
+                zona="39627",
+                serie="G1M",
+                numero="0005590433",
+                serie_completa="G1M0005590433",
+                fecha_sorteo="31/12/2099",
+                hora_final="23:00:00",
+                valor=3000.0,
+            )
+            proc2 = AnnulmentProcessor(settings=settings, client=client, storage=reopened)
+            outcome = proc2.process_request(
+                zona="39627",
+                grupo="MULTIRED",
+                remitente="Angela",
+                texto_mensaje="no imprimio",
+                override_extraction=ExtractedTicket(
+                    es_anulacion=True,
+                    tiene_marca_anulado=True,
+                    serie="G1M",
+                    numero="0005590433",
+                    motivo="NO IMPRESO",
+                    nota="No imprimio la serie",
+                    observaciones="NO IMPRIMIO",
+                    valor_foto=3000,
+                    confianza=0.98,
+                ),
+                wa_message_id="poison-check-2",
+                persist=True,
+            )
+            self.assertEqual(outcome.estado, "ANULADO")
+            self.assertEqual(outcome.motivo, "NO IMPRESO")
+            self.assertEqual(outcome.nota, "No imprimio la serie")
+
     def test_learning_hits_counted_for_manual_motivo_pdv_reuse_and_instructions(self) -> None:
         csv_path = Path(__file__).resolve().parent.parent / "catalogos" / "puntos_venta.csv"
         with tempfile.TemporaryDirectory() as tmp:

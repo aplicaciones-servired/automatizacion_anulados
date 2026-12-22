@@ -28,6 +28,19 @@ _UNSET = object()
 LEARNING_TYPES: tuple[str, ...] = ("pdv_alias", "motivo_patron", "ignorar_patron", "instruccion")
 LEARNING_ORIGINS: tuple[str, ...] = ("auto", "manual")
 _IGNORE_GUARD_KEYWORDS: tuple[str, ...] = ("ANULA", "G1S", "G1M", "QUINCENAZO", "DOMINGUERO", "NO IMPRIM")
+_VISUAL_DEPENDENT_MOTIVO_KEYWORDS: tuple[str, ...] = (
+    "NO IMPRIM",
+    "SIN IMPRIM",
+    "NO SALIO",
+    "PAPEL BLANCO",
+    "EN BLANCO",
+)
+
+
+def is_visual_dependent_motivo_pattern(patron: str) -> bool:
+    """Retorna True si el patrón depende de la evidencia visual del papel (no debe auto-aprenderse)."""
+    norm = _norm_learning_pattern(patron)
+    return bool(norm and any(k in norm for k in _VISUAL_DEPENDENT_MOTIVO_KEYWORDS))
 
 
 def _norm_learning_pattern(text: str, *, keep_case: bool = False) -> str:
@@ -124,6 +137,16 @@ class AuditStorage:
                 )
                 """
             )
+            bad_rows = conn.execute(
+                "SELECT id, patron FROM aprendizaje WHERE tipo = 'motivo_patron' AND origen = 'auto' AND activo = 1"
+            ).fetchall()
+            bad_ids = [int(r["id"]) for r in bad_rows if is_visual_dependent_motivo_pattern(str(r["patron"]))]
+            if bad_ids:
+                placeholders = ",".join("?" for _ in bad_ids)
+                conn.execute(
+                    f"UPDATE aprendizaje SET activo = 0 WHERE id IN ({placeholders})",
+                    bad_ids,
+                )
 
     def is_message_processed(self, wa_message_id: str) -> bool:
         if not wa_message_id:
@@ -1044,8 +1067,10 @@ class AuditStorage:
 
         lines: list[str] = []
         instruction_ids: list[int] = []
+        has_motivo_patron = False
         for r in rows:
             tipo = str(r["tipo"])
+            origen = str(r["origen"] or "").lower()
             patron = str(r["patron"])
             val = str(r["valor_objetivo"])
             etiqueta = str(r["etiqueta"] or "").strip()
@@ -1053,6 +1078,9 @@ class AuditStorage:
                 lines.append(f"- Regla aprendida ({patron}): {val}")
                 instruction_ids.append(int(r["id"]))
             elif tipo == "motivo_patron":
+                if origen == "auto" and is_visual_dependent_motivo_pattern(patron):
+                    continue
+                has_motivo_patron = True
                 motivo, _, nota = val.partition("|")
                 lines.append(f"- Si el mensaje/foto dice '{patron}' -> motivo='{motivo}', nota='{nota}'.")
             elif tipo == "pdv_alias":
@@ -1060,6 +1088,11 @@ class AuditStorage:
                 lines.append(f"- El punto escrito como '{patron}' corresponde al punto oficial {label}.")
             elif tipo == "ignorar_patron":
                 lines.append(f"- Mensajes con '{patron}' (sin solicitud de anulacion) deben marcarse es_anulacion=false.")
+        if has_motivo_patron:
+            lines.insert(
+                0,
+                "- IMPORTANTE: La evidencia visual de la foto siempre prevalece sobre las reglas aprendidas (si es 100% manuscrito sin impresion de maquina -> NO IMPRESO / No imprimio la serie).",
+            )
         if record_instruction_hits:
             for rule_id in instruction_ids:
                 self.increment_learning_hit(rule_id)

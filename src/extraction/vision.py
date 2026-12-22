@@ -110,8 +110,9 @@ _ITEM_SCHEMA = {
             "description": (
                 "true si la serie del formulario (ID:/Id:/SER: con G1S, G1M, 100 o 200) SI aparece impresa "
                 "termicamente por la maquina en la colilla (aunque el tiquete este incompleto, cortado, remontado "
-                "o tenga escrito a mano 'no imprimio'). false UNICAMENTE si la serie NO fue impresa por la maquina "
-                "(por ejemplo nota totalmente manuscrita en papel en blanco)."
+                "o tenga escrito a mano 'no imprimio'). false siempre que la serie NO haya sido impresa por la maquina "
+                "(nota manuscrita a lapicero/esfero sin lineas impresas termicas/matriciales como F.V:, F.S:, Frm:MYS, "
+                "TER: o Nro.Juego), incluso si esta escrita sobre papel oficial con marca de agua Gane y franja azul 'Loteria del Valle'."
             ),
         },
         "tiene_marca_agua_gane": {
@@ -258,8 +259,8 @@ Reglas de lectura de la foto:
 2. Lee con total precision el **precio/valor TOTAL** (`Total$8,000` -> `8000`, `TOTAL $9,000` -> `9000`, `Tot$4000` / `QZO 4000` -> `4000`, `Tot$2000` / `4DM 2000` -> `2000`, `valor 2400` -> `2400`, `Total$1,680` -> `1680`, `valor: $ 2380` -> `2380`, `Valor: 5.000 c/u` -> `5000`) y la cedula (`V:700534187`, `V:1002987941`, `V:1032386540`, `1.059.238.467`, `CC 1243138673`, etc.), ya que el sistema validara que serie y precio coincidan exactamente antes de anular. **CRITICO sobre `Total$`**: usa siempre la cifra de `Total$` / `TOTAL $` (confirmando `Sub$ + Iva$ = Total$`), incluso cuando este encerrada en un circulo o subrayada con lapicero; **NUNCA** sumes solo las filas de `Valor` de los juegos (`500+500+500+500=2000`) ignorando que el formulario juega en varias loterias (por ejemplo `VALLE-MANIZ-CHNOC-CAFNO`, donde 4 loterias × $2.000 = `Total$8,000`).
 3. Clasifica `motivo` y `nota` combinando la foto (incluyendo anotaciones manuscritas **horizontales o verticales en los bordes**, como `"Imprimio en blanco"`) y el texto del mensaje:
    - Primero evalúa `serie_impresa_en_tiquete` y `tiene_marca_agua_gane`:
-     - Si el formulario **NO** imprimió la serie (`serie_impresa_en_tiquete = false`, por ejemplo nota escrita completamente a mano en papel en blanco con `Id:` escrito a mano porque la máquina no imprimió):
-       motivo = `NO IMPRESO`, nota = `No imprimio la serie` (NO uses `EN BLANCO` cuando es una nota manuscrita sin impresión de la máquina).
+     - Si el formulario **NO** imprimió la serie (`serie_impresa_en_tiquete = false`, por ejemplo una nota 100% manuscrita a lapicero/esfero sin líneas impresas térmicas/matriciales como `F.V:`, `F.S:`, `Frm:MYS`, `TER:` ni `Nro.Juego` —**ya sea sobre papel oficial con marca de agua Gane y franja azul 'Loteria del Valle' o sobre papel blanco**— con el `Id:` / serie escrito a mano porque la máquina no imprimió):
+       usa siempre `serie_impresa_en_tiquete = false`, **`motivo = NO IMPRESO`**, **`nota = No imprimio la serie`** (y `observaciones = "NO IMPRIMIO"` si aparece escrito). **NUNCA** uses `MAL IMPRESO / Informacion incompleta` ni `EN BLANCO` para una nota manuscrita sin impresión de la máquina.
      - **CRITICO — papel blanco liso (`EN BLANCO`)**: Si `serie_impresa_en_tiquete = true` (la máquina SÍ imprimió el tiquete) y en la **Imagen 2 (saturación aumentada)** el fondo del papel NO tiene los logos diagonales repetidos naranja/amarillo `"Gane"` ni la franja azul `"Loteria del Valle"` (`tiene_marca_agua_gane = false`), O si mencionan/escribieron a mano (incluso vertical en un margen) `imprimio en blanco`, `error rollo`, `error de rollo`, `rollo equivocado`, `rollo blanco`, `papel blanco`, `papeleria blanca` (incluyendo Quincenazo, Dominguero o Año Nuevo):
        pon `tiene_marca_agua_gane = false`, **`motivo = EN BLANCO`** y **`nota = Formulario impreso en papel blanco`** (NO uses `MAL IMPRESO`, `BIEN IMPRESO` ni `PROMOCIONAL` cuando imprimió en papel blanco sin marca de agua).
      - **CRITICO — si `serie_impresa_en_tiquete = true` y SÍ tiene marca de agua oficial (`tiene_marca_agua_gane = true`)**: **NUNCA** uses `NO IMPRESO` ni `No imprimio la serie`, aunque la asesora escriba a mano `"No imprimio"`, `"No imprimio la loteria"` o `"No imprimio el total"`. Clasifícalo como `MAL IMPRESO` con causal `Informacion incompleta` (o `Informacion remontada` si las líneas impresas están montadas/aplastadas entre sí, o `Impresion incompleta (termino de rollo)` si indican fin de rollo).
