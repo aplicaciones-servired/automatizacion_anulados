@@ -25,6 +25,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: "charts", label: "Gráficas", icon: <BarChart3 className="h-4 w-4" /> },
   { id: "records", label: "Registros", icon: <ClipboardList className="h-4 w-4" /> },
   { id: "photo", label: "Anular foto", icon: <ImageIcon className="h-4 w-4" /> },
+  { id: "direct", label: "Inserción directa", icon: <ClipboardList className="h-4 w-4" /> },
   { id: "logs", label: "Logs en vivo", icon: <Terminal className="h-4 w-4" /> },
   { id: "learning", label: "Aprendizaje", icon: <Lightbulb className="h-4 w-4" /> },
   { id: "config", label: "Configuración y PDV", icon: <Settings className="h-4 w-4" /> },
