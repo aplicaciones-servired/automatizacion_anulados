@@ -3326,6 +3326,7 @@ class QuincenazoDomingueroAndSerie100200Tests(unittest.TestCase):
         from src.extraction.vision import _normalize_batch, infer_motivo_nota_from_text
 
         self.assertEqual(infer_motivo_nota_from_text("Año nuevo bien impreso"), ("PROMOCIONAL", "Otros"))
+        self.assertEqual(infer_motivo_nota_from_text("Fin de año"), ("PROMOCIONAL", "Otros"))
         self.assertEqual(infer_motivo_nota_from_text("AN4 bien impreso"), ("PROMOCIONAL", "Otros"))
         self.assertEqual(
             infer_motivo_nota_from_text("Año nuevo error en el valor"),
@@ -3473,6 +3474,48 @@ class QuincenazoDomingueroAndSerie100200Tests(unittest.TestCase):
             )
             self.assertTrue(defect_res.ok, msg=defect_res.reason)
             self.assertEqual(defect_res.motivo, defect_motivo)
+
+        # "Fin de año" se comporta exactamente igual que "Año Nuevo" en normalización y reglas
+        batch_fin = _normalize_batch(
+            {
+                "es_anulacion": True,
+                "explicacion": "Formulario Fin de año bien impreso",
+                "formularios": [
+                    {
+                        "serie": "100",
+                        "numero": "0732802277",
+                        "serie_impresa_en_tiquete": True,
+                        "tiene_marca_agua_gane": True,
+                        "motivo": "BIEN IMPRESO",
+                        "nota": "Error en el valor del formulario",
+                        "observaciones": "FIN DE AÑO",
+                        "valor_foto": 10000,
+                        "loteria_foto": "BOGOT - FIN DE AÑO",
+                        "confianza": 0.96,
+                        "tiene_marca_anulado": True,
+                    }
+                ],
+            },
+            "gemini",
+        )
+        self.assertEqual(batch_fin.formularios[0].motivo, "PROMOCIONAL")
+        self.assertEqual(batch_fin.formularios[0].nota, "Otros")
+
+        ticket_fin = ticket_raw.model_copy(
+            update={
+                "numero": "0732802277",
+                "loteria_foto": "BOGOT",
+                "observaciones": "FIN DE AÑO",
+            }
+        )
+        lookup_fin = lookup_an.model_copy(update={"numero": "0732802277", "serie_completa": "1000732802277"})
+        fin_ok = validate_ticket_for_annulment(ticket_fin, lookup_fin, zona="39627", now=datetime(2026, 12, 30, 15, 57, 0))
+        self.assertTrue(fin_ok.ok, msg=fin_ok.reason)
+        self.assertEqual(fin_ok.motivo, "PROMOCIONAL")
+        self.assertEqual(fin_ok.nota, "Otros")
+        self.assertFalse(
+            validate_ticket_for_annulment(ticket_fin, lookup_fin, zona="39627", now=datetime(2026, 12, 15, 10, 0, 0)).ok
+        )
 
     def test_duplicate_printed_series_collapses_into_single_mal_impreso_serie_duplicada(self) -> None:
         from src.extraction.vision import _normalize_batch

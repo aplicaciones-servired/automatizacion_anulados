@@ -73,7 +73,7 @@ def detect_special_draw_product(
     )
     combined_text = f"{oracle_text} {extracted_text}".strip()
 
-    if "ANO NUEVO" in combined_text or _ANO_NUEVO_CODE_RE.search(combined_text):
+    if "ANO NUEVO" in combined_text or "FIN DE ANO" in combined_text or _ANO_NUEVO_CODE_RE.search(combined_text):
         return "Año Nuevo"
     if cod_lot == "308" or "DOMINGUERO" in combined_text or _DOM_CODE_RE.search(extracted_text):
         return "Dominguero"
@@ -114,7 +114,7 @@ def is_exempt_minimum(lookup: LookupResult) -> bool:
         return True
 
     nombre = _norm_upper_no_accents(str(lookup.modal_fields.get("nombre_loteria") or lookup.loteria or ""))
-    return "DOMINGUERO" in nombre or "QUINCENAZO" in nombre or "ANO NUEVO" in nombre
+    return "DOMINGUERO" in nombre or "QUINCENAZO" in nombre or "ANO NUEVO" in nombre or "FIN DE ANO" in nombre
 
 
 def validate_series_for_zona(serie: str, zona: str) -> str | None:
