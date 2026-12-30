@@ -271,15 +271,48 @@ Reglas de lectura de la foto:
    - Si la impresion esta corrida/montada/superpuesta encima de otro texto:
      motivo = `MAL IMPRESO`, nota = `Informacion remontada`.
    - Si falta información impresa (por ejemplo salió sin la cédula del cajero `V:`, encabezado cortado, falta lotería/total) o salió borroso/incompleto/dañado/remontado/duplicado —**incluso en Quincenazo (`QZO`), Dominguero (`4DM`) o Año Nuevo**— usa **SIEMPRE** `motivo = MAL IMPRESO` con la causal correspondiente (`Informacion incompleta`, `Informacion remontada`, `Impresion incompleta (termino de rollo)`, `Serie duplicada`, `Formulario cortado o danado` o `Serie ilegible`), **NUNCA** `PROMOCIONAL` ni `BIEN IMPRESO`.
-   - Usa `motivo = PROMOCIONAL` ÚNICAMENTE cuando sea un **Quincenazo (`QZO`)** o **Dominguero (`4DM`)** **bien impreso** en papel oficial Gane sin daños ni faltantes de impresión (`nota = Otros`, o `Error en la loteria` / `Error en el valor del formulario` / `Error en el numero de serie` si aplica).
-   - Si el tiquete esta bien impreso (no Quincenazo/Dominguero) pero dicen que se equivocaron de loteria, de valor o de numero:
-     motivo = `BIEN IMPRESO`, y nota = `Error en la loteria` o `Error en el valor del formulario` o `Error en el numero de serie` segun corresponda.
+   - Usa `motivo = PROMOCIONAL` ÚNICAMENTE (y **SIEMPRE**) cuando sea un **Quincenazo (`QZO`)**, **Dominguero (`4DM`)** o **Año Nuevo (`AÑO NUEVO`, `AN4`, `AN3`)** **bien impreso** en papel oficial Gane sin daños ni faltantes de impresión —**incluso si la asesora escribió a mano `"bien impreso"`**— con **`nota = Otros`**. Usa `Error en la loteria`, `Error en el valor del formulario` o `Error en el numero de serie` **únicamente** si ese error aparece escrito explícitamente en la foto o el mensaje (NUNCA lo inventes ni lo uses por defecto).
+   - Si el tiquete esta bien impreso (NO es Quincenazo, Dominguero ni Año Nuevo) y escriben/dicen que se equivocaron de loteria, de valor o de numero:
+     motivo = `BIEN IMPRESO`, y nota = `Error en la loteria` o `Error en el valor del formulario` o `Error en el numero de serie` segun corresponda. Si solo dice `"bien impreso"` sin indicar ningún error específico, usa **`nota = Otros`** (NUNCA inventes `Error en el valor del formulario`).
    - **CALIGRAFÍA FEA O ABREVIATURAS MANUSCRITAS**: Interpreta abreviaciones o trazos feos de las asesoras: `"err val"` / `"error valor"` / `"val"` -> `Error en el valor del formulario`; `"err lot"` / `"lot equiv"` -> `Error en la loteria`; `"ter rollo"` / `"acabo rollo"` -> `Impresion incompleta (termino de rollo)`; `"no imp"` -> `No imprimio la serie` (o `Informacion incompleta` si la máquina sí imprimió la serie).
 4. Si un dato es dudoso o ilegible, o si el texto de WhatsApp indica una serie o un precio distinto al visible en la foto, NO lo inventes: pon `confianza` menor a 0.50 y explicalo en `explicacion`.
 5. Si en la foto (manuscrito) o en el texto de WhatsApp aparece el nombre o numero del punto de venta (ej. 'Portal Jamundi 2', 'Carbonero', 'Punto 88', 'Pto 27', 'Terranova 3'), escribelo tal cual en `punto_venta_foto` (sin incluir el nombre del vendedor ni la cedula). Si no aparece, deja cadena vacia. Ademas, si en la colilla o manuscrito aparece **Año Nuevo** (`AÑO NUEVO`, `AN4`, `AN3`), **Quincenazo** (`QZO`) o **Dominguero** (`4DM`), incluye siempre ese nombre/codigo dentro de `loteria_foto` (ej. `BOGOT - AÑO NUEVO`, `QUINCENAZO`, `DOMINGUERO`).
 6. **MARCA OBLIGATORIA "ANULADO" / "ANULAR" EN LA FOTO (`texto_marca_anulado` y `tiene_marca_anulado`)**: Revisa con mucho cuidado toda la **imagen** —parte superior, parte media, parte inferior y copias repetidas— buscando letra **imprenta o CURSIVA FEA/DEFORMADA, en trazo fino o grueso, escrita en sentido horizontal, vertical o diagonal, incluso escrita DIRECTAMENTE ENCIMA del texto impreso** (`F.V`, `F.S`, `Frm`, `ID.TRA`, `TER`, nombre de lotería o columnas de apuestas) con lapicero/marcador/lápiz o sello diciendo `ANULADO`, `ANULADA`, `ANULADOS`, `ANULAR`, `ANULACIÓN` o abreviado/deformado por letra rápida (`Anul.`, `Anulad`, `Anulo`, con la `A` como triángulo/`4`, `n/u/l` en ondas pegadas, `d/o` abiertos o `r` parecida a `v`). **ATENCIÓN**: en colillas Gane/Servired/Multired, las asesoras frecuentemente escriben `"Anulado"` o `"Anular"` en **cursiva muy rápida, ondulada y casi vertical/diagonal ascendente atravesando la tabla de apuestas (`Nro.Juego` / `Valor`)** — que a primera vista puede parecer una firma, rúbrica o garabato vertical con una `A` grande abajo y ondas `n-u-l-a-d-o` hacia arriba — mientras que el nombre/cédula del vendedor suele ir horizontal en el borde superior o inferior. Antes de descartar ese trazo como "firma", "rúbrica" o "garabato", inspecciónalo letra por letra. Cuenta **tanto si está escrita sola** como si aparece **dentro de una frase manuscrita en el papel** (por ejemplo `"Anular porque no imprimio"` o `"Para anular"`). Si el trazo intenta claramente escribir ANULADO/ANULAR aunque sea en letra fea o incompleta, marca `tiene_marca_anulado = true` (sigue siendo `false` si realmente NO existe ninguna palabra así en la foto). Si un formulario está cortado o partido en dos pedazos y la palabra `ANULADO`/`ANULAR` aparece en cualquiera de sus mitades o cruzando el corte entre ambas, marca `tiene_marca_anulado = true` para ese formulario. Si hay varios formularios independientes en la misma foto, evalua cada uno (o si la palabra cruza claramente el grupo de tiquetes). Transcribe primero la palabra encontrada en `texto_marca_anulado` (o `""` si no está) y pon `tiene_marca_anulado = true` SOLO si alguna de esas palabras es visible fisicamente dentro de la foto; si no esta escrita sobre el formulario en la foto, pon `tiene_marca_anulado = false` aunque el texto del mensaje de WhatsApp diga "anular" o "anulado".
 
 Responde unicamente con el JSON solicitado."""
+
+_PROMO_CODE_RE = re.compile(r"\b(?:QZO|4DM|AN[34])\b", flags=re.IGNORECASE)
+_EXPLICIT_VALUE_ERROR_KEYS = (
+    "error en el valor",
+    "error en valor",
+    "error valor",
+    "err val",
+    "valor equivoc",
+    "valor incorrect",
+    "mal valor",
+)
+
+
+def _norm_ascii_lower(text: str) -> str:
+    return "".join(
+        ch for ch in unicodedata.normalize("NFD", (text or "").lower()) if unicodedata.category(ch) != "Mn"
+    )
+
+
+def _is_promocional_product_text(text: str) -> bool:
+    norm = _norm_ascii_lower(text)
+    if not norm:
+        return False
+    return (
+        any(k in norm for k in ("ano nuevo", "quincenazo", "dominguero", "promocional"))
+        or bool(_PROMO_CODE_RE.search(norm))
+    )
+
+
+def _has_explicit_value_error_text(text: str) -> bool:
+    norm = _norm_ascii_lower(text)
+    return bool(norm) and any(k in norm for k in _EXPLICIT_VALUE_ERROR_KEYS)
+
 
 _SERIE_ALIASES = {
     "61M": "G1M",
@@ -577,6 +610,17 @@ def _normalize_item(
     ):
         motivo = "MAL IMPRESO"
         nota = "Serie duplicada"
+
+    promo_context = f"{loteria or ''} {obs} {message_text}"
+    if motivo == "BIEN IMPRESO" and _is_promocional_product_text(promo_context):
+        motivo = "PROMOCIONAL"
+
+    if (
+        motivo == "PROMOCIONAL"
+        and nota == "Error en el valor del formulario"
+        and not _has_explicit_value_error_text(f"{obs} {message_text}")
+    ):
+        nota = "Otros"
 
     return ExtractedTicket(
         es_anulacion=es_anulacion,
@@ -1739,6 +1783,12 @@ def infer_motivo_nota_from_text(combined_text: str) -> tuple[str | None, str | N
         for k in ("sin la cedula", "sin cedula", "sin la cédula", "sin cédula", "falta inform", "le falta")
     ):
         return ("MAL IMPRESO", "Informacion incompleta")
+    if _is_promocional_product_text(low):
+        if any(k in low for k in ("loteria", "lotería", "equivoc")):
+            return ("PROMOCIONAL", "Error en la loteria")
+        if _has_explicit_value_error_text(low):
+            return ("PROMOCIONAL", "Error en el valor del formulario")
+        return ("PROMOCIONAL", "Otros")
     if any(k in low for k in ("loteria", "lotería", "equivoc")):
         return ("BIEN IMPRESO", "Error en la loteria")
     if "valor" in low:
@@ -1747,8 +1797,6 @@ def infer_motivo_nota_from_text(combined_text: str) -> tuple[str | None, str | N
         return ("MAL IMPRESO", "Informacion incompleta")
     if "bien impreso" in low:
         return ("BIEN IMPRESO", "Otros")
-    if any(k in low for k in ("quincenazo", "dominguero", "promocional", "qzo", "4dm")):
-        return ("PROMOCIONAL", "Otros")
     return (None, None)
 
 

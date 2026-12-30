@@ -3322,6 +3322,158 @@ class QuincenazoDomingueroAndSerie100200Tests(unittest.TestCase):
             )
             self.assertIsNone(storage.find_ignore_pattern("Saludos buenos dias, quincenazo 1000633507833", "39628"))
 
+    def test_ano_nuevo_bien_impreso_normalizes_to_promocional_otros(self) -> None:
+        from src.extraction.vision import _normalize_batch, infer_motivo_nota_from_text
+
+        self.assertEqual(infer_motivo_nota_from_text("Año nuevo bien impreso"), ("PROMOCIONAL", "Otros"))
+        self.assertEqual(infer_motivo_nota_from_text("AN4 bien impreso"), ("PROMOCIONAL", "Otros"))
+        self.assertEqual(
+            infer_motivo_nota_from_text("Año nuevo error en el valor"),
+            ("PROMOCIONAL", "Error en el valor del formulario"),
+        )
+        self.assertEqual(
+            infer_motivo_nota_from_text("Quincenazo bien impreso"),
+            ("PROMOCIONAL", "Otros"),
+        )
+
+        # _normalize_batch promueve Año Nuevo BIEN IMPRESO + Error en el valor (sin texto explícito) -> PROMOCIONAL / Otros
+        batch = _normalize_batch(
+            {
+                "es_anulacion": True,
+                "explicacion": "Formulario Año Nuevo bien impreso",
+                "formularios": [
+                    {
+                        "serie": "100",
+                        "numero": "0848834528",
+                        "serie_impresa_en_tiquete": True,
+                        "tiene_marca_agua_gane": True,
+                        "motivo": "BIEN IMPRESO",
+                        "nota": "Error en el valor del formulario",
+                        "observaciones": "PUNTO 01 - BIEN IMPRESO",
+                        "valor_foto": 10000,
+                        "loteria_foto": "BOGOT - AÑO NUEVO AN4",
+                        "confianza": 0.96,
+                        "tiene_marca_anulado": True,
+                    }
+                ],
+            },
+            "gemini",
+        )
+        self.assertEqual(batch.formularios[0].motivo, "PROMOCIONAL")
+        self.assertEqual(batch.formularios[0].nota, "Otros")
+
+        # Si hay error explícito en el valor, se conserva la causal pero con motivo PROMOCIONAL
+        batch_explicit = _normalize_batch(
+            {
+                "es_anulacion": True,
+                "explicacion": "Año Nuevo error en el valor",
+                "formularios": [
+                    {
+                        "serie": "100",
+                        "numero": "0848834529",
+                        "serie_impresa_en_tiquete": True,
+                        "tiene_marca_agua_gane": True,
+                        "motivo": "BIEN IMPRESO",
+                        "nota": "Error en el valor del formulario",
+                        "observaciones": "ERROR EN VALOR",
+                        "valor_foto": 10000,
+                        "loteria_foto": "BOGOT - AÑO NUEVO AN4",
+                        "confianza": 0.96,
+                        "tiene_marca_anulado": True,
+                    }
+                ],
+            },
+            "gemini",
+        )
+        self.assertEqual(batch_explicit.formularios[0].motivo, "PROMOCIONAL")
+        self.assertEqual(batch_explicit.formularios[0].nota, "Error en el valor del formulario")
+
+        # MAL IMPRESO / EN BLANCO de Año Nuevo NO se convierte en PROMOCIONAL
+        batch_defect = _normalize_batch(
+            {
+                "es_anulacion": True,
+                "explicacion": "Año Nuevo incompleto",
+                "formularios": [
+                    {
+                        "serie": "100",
+                        "numero": "0848834530",
+                        "serie_impresa_en_tiquete": True,
+                        "tiene_marca_agua_gane": True,
+                        "motivo": "MAL IMPRESO",
+                        "nota": "Informacion incompleta",
+                        "observaciones": "AÑO NUEVO",
+                        "valor_foto": 10000,
+                        "loteria_foto": "BOGOT - AÑO NUEVO",
+                        "confianza": 0.95,
+                        "tiene_marca_anulado": True,
+                    }
+                ],
+            },
+            "gemini",
+        )
+        self.assertEqual(batch_defect.formularios[0].motivo, "MAL IMPRESO")
+
+        # Validación de reglas: Año Nuevo con es_exento_minimo='0' acepta PROMOCIONAL y promueve BIEN IMPRESO -> PROMOCIONAL / Otros
+        lookup_an = LookupResult(
+            found=True,
+            can_annul=True,
+            zona="39627",
+            serie="100",
+            numero="0848834528",
+            serie_completa="1000848834528",
+            loteria="BOGOT",
+            fecha_sorteo="31/12/2026",
+            hora_final="22:00:00",
+            valor=10000.0,
+            modal_fields={"codigo_loteria": "12", "nombre_loteria": "BOGOTA", "es_exento_minimo": "0"},
+        )
+        ticket_raw = ExtractedTicket(
+            tiene_marca_anulado=True,
+            serie="100",
+            numero="0848834528",
+            motivo="BIEN IMPRESO",
+            nota="Error en el valor del formulario",
+            loteria_foto="BOGOT - AÑO NUEVO",
+            observaciones="PUNTO 01 - BIEN IMPRESO",
+            valor_foto=10000,
+            confianza=0.95,
+        )
+        ok_res = validate_ticket_for_annulment(ticket_raw, lookup_an, zona="39627", now=datetime(2026, 12, 30, 15, 57, 0))
+        self.assertTrue(ok_res.ok, msg=ok_res.reason)
+        self.assertEqual(ok_res.motivo, "PROMOCIONAL")
+        self.assertEqual(ok_res.nota, "Otros")
+
+        # Fuera del día anterior (15/12 y 31/12) sigue rechazado
+        self.assertFalse(
+            validate_ticket_for_annulment(ticket_raw, lookup_an, zona="39627", now=datetime(2026, 12, 15, 10, 0, 0)).ok
+        )
+        self.assertFalse(
+            validate_ticket_for_annulment(ticket_raw, lookup_an, zona="39627", now=datetime(2026, 12, 31, 10, 0, 0)).ok
+        )
+
+        # Con error explícito en valor, conserva causal
+        ticket_explicit = ticket_raw.model_copy(update={"observaciones": "ERROR EN VALOR"})
+        explicit_res = validate_ticket_for_annulment(
+            ticket_explicit, lookup_an, zona="39627", now=datetime(2026, 12, 30, 15, 57, 0)
+        )
+        self.assertTrue(explicit_res.ok, msg=explicit_res.reason)
+        self.assertEqual(explicit_res.motivo, "PROMOCIONAL")
+        self.assertEqual(explicit_res.nota, "Error en el valor del formulario")
+
+        # Año Nuevo MAL IMPRESO o EN BLANCO se mantiene con su motivo y no se altera
+        for defect_motivo, defect_nota in (
+            ("MAL IMPRESO", "Informacion incompleta"),
+            ("EN BLANCO", "Formulario impreso en papel blanco"),
+        ):
+            defect_res = validate_ticket_for_annulment(
+                ticket_raw.model_copy(update={"motivo": defect_motivo, "nota": defect_nota}),
+                lookup_an,
+                zona="39627",
+                now=datetime(2026, 12, 15, 10, 0, 0),
+            )
+            self.assertTrue(defect_res.ok, msg=defect_res.reason)
+            self.assertEqual(defect_res.motivo, defect_motivo)
+
     def test_duplicate_printed_series_collapses_into_single_mal_impreso_serie_duplicada(self) -> None:
         from src.extraction.vision import _normalize_batch
 

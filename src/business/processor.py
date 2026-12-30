@@ -155,7 +155,7 @@ def _is_non_annulment_text(texto_mensaje: str) -> bool:
     if not norm:
         return False
     has_annul_kw = any(
-        kw in norm for kw in ("anula", "g1s", "g1m", "quincenazo", "dominguero", "no imprim", "rollo", "mal impreso", "bien impreso", "remont")
+        kw in norm for kw in ("anula", "g1s", "g1m", "quincenazo", "dominguero", "ano nuevo", "no imprim", "rollo", "mal impreso", "bien impreso", "remont")
     )
     if has_annul_kw:
         return False

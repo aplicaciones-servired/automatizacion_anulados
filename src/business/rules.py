@@ -84,6 +84,25 @@ def detect_special_draw_product(
     return None
 
 
+def _has_explicit_value_error_text(text: str) -> bool:
+    """Detecta menciones explícitas de error en el valor en observaciones/texto."""
+    norm = _norm_upper_no_accents(text).lower()
+    if not norm:
+        return False
+    return any(
+        k in norm
+        for k in (
+            "error en el valor",
+            "error en valor",
+            "error valor",
+            "err val",
+            "valor equivoc",
+            "valor incorrect",
+            "mal valor",
+        )
+    )
+
+
 def is_exempt_minimum(lookup: LookupResult) -> bool:
     """Replica `ca_es_producto_exento_minimo` de `anulados_reglas.php`."""
     flag = str(lookup.modal_fields.get("es_exento_minimo", "")).strip()
@@ -94,8 +113,8 @@ def is_exempt_minimum(lookup: LookupResult) -> bool:
     if cod_lot in EXEMPT_LOTTERY_CODES:
         return True
 
-    nombre = str(lookup.modal_fields.get("nombre_loteria") or lookup.loteria or "").upper()
-    return "DOMINGUERO" in nombre or "QUINCENAZO" in nombre
+    nombre = _norm_upper_no_accents(str(lookup.modal_fields.get("nombre_loteria") or lookup.loteria or ""))
+    return "DOMINGUERO" in nombre or "QUINCENAZO" in nombre or "ANO NUEVO" in nombre
 
 
 def validate_series_for_zona(serie: str, zona: str) -> str | None:
@@ -231,6 +250,17 @@ def validate_ticket_for_annulment(
     elif motivo in {"PROMOCIONAL", "BIEN IMPRESO"} and nota == "Formulario impreso en papel blanco":
         motivo = "EN BLANCO"
 
+    special_product = detect_special_draw_product(lookup, extracted)
+    if special_product is not None and motivo == "BIEN IMPRESO":
+        motivo = "PROMOCIONAL"
+    if (
+        special_product is not None
+        and motivo == "PROMOCIONAL"
+        and nota == "Error en el valor del formulario"
+        and not _has_explicit_value_error_text(extracted.observaciones or "")
+    ):
+        nota = "Otros"
+
     if lookup.not_found or not lookup.found:
         return ValidationResult(
             ok=False,
@@ -286,7 +316,6 @@ def validate_ticket_for_annulment(
             )
 
     current_time = now.replace(tzinfo=None) if now else _now_bogota()
-    special_product = detect_special_draw_product(lookup, extracted)
     if special_product is not None and motivo in {"BIEN IMPRESO", "PROMOCIONAL"}:
         sorteo_date = parse_fecha_sorteo_date(lookup.fecha_sorteo)
         if sorteo_date is not None:
@@ -322,11 +351,11 @@ def validate_ticket_for_annulment(
         )
 
     exento = is_exempt_minimum(lookup)
-    if motivo == "PROMOCIONAL" and not exento:
+    if motivo == "PROMOCIONAL" and not (exento or special_product is not None):
         return ValidationResult(
             ok=False,
             status_on_fail="RECHAZADO",
-            reason="El motivo PROMOCIONAL solo está habilitado para formularios de Domingueros y Quincenazos.",
+            reason="El motivo PROMOCIONAL solo está habilitado para formularios de Domingueros, Quincenazos y Año Nuevo.",
         )
 
     if motivo == "BIEN IMPRESO" and not exento and lookup.valor < 6000:
