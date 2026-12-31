@@ -18,7 +18,7 @@ import { ToastStack } from "../ui/ToastStack";
 import { ChartsView } from "../views/ChartsView";
 import { ConfigView } from "../views/ConfigView";
 import { DailyView } from "../views/DailyView";
-import { DirectInsertView } from "../views/DirectInsertView";
+// import { DirectInsertView } from "../views/DirectInsertView";
 import { LearningView } from "../views/LearningView";
 import { LogsView } from "../views/LogsView";
 import { PanelView } from "../views/PanelView";
@@ -292,7 +292,7 @@ export function DashboardApp() {
           />
         </div>
 
-        <div className={activeTab === "direct" ? "" : "hidden"}>
+        {/* <div className={activeTab === "direct" ? "" : "hidden"}>
           <DirectInsertView
             api={api}
             active={activeTab === "direct"}
@@ -306,7 +306,7 @@ export function DashboardApp() {
             }}
             onNotify={notify}
           />
-        </div>
+        </div> */}
 
         <div className={activeTab === "logs" ? "" : "hidden"}>
           <LogsView
