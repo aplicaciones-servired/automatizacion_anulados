@@ -4757,6 +4757,74 @@ class DirectWebInsertTests(unittest.TestCase):
             )
             self.assertEqual(bad_resp["type"], "error")
 
+    def test_direct_insert_allows_expired_oracle_lookup_while_default_keeps_filter(self) -> None:
+        from src.infrastructure.db_backend import DirectAnuladosDBClient
+
+        db_client = DirectAnuladosDBClient(
+            oracle_host="10.0.0.1",
+            oracle_port=1521,
+            oracle_sid="BDMM028",
+            oracle_user="ora_user",
+            oracle_pass="ora_pass",
+            mysql_host="10.0.0.2",
+            mysql_port=3306,
+            mysql_db="GAMBLE",
+            mysql_user="my_user",
+            mysql_pass="my_pass",
+            bot_user_label="BOT_ANULADOS",
+        )
+        ora_cur = MagicMock()
+        ora_cur.fetchone.return_value = None
+        oconn = MagicMock()
+        oconn.__enter__.return_value = oconn
+        oconn.__exit__.return_value = False
+        oconn.cursor.return_value.__enter__.return_value = ora_cur
+        oconn.cursor.return_value.__exit__.return_value = False
+
+        with patch.object(db_client, "_connect_oracle", return_value=oconn):
+            db_client.buscar_formulario("39628", "G1S", "0005588331")
+            default_sql = ora_cur.execute.call_args_list[0].args[0]
+            self.assertIn("F.FECHASORTEO >=", default_sql)
+
+            db_client.buscar_formulario("39628", "G1S", "0005588331", allow_expired=True)
+            expired_sql = ora_cur.execute.call_args_list[1].args[0]
+            self.assertNotIn("F.FECHASORTEO >=", expired_sql)
+            self.assertIn("ORDER BY CST.FECHASORTEO DESC", expired_sql)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            settings = _load_isolated_settings(root)
+            storage = AuditStorage(root / "expired_lookup.db")
+            mock_client = MagicMock()
+            lookup_ok = LookupResult(
+                found=True,
+                can_annul=True,
+                zona="39628",
+                serie="G1S",
+                numero="0005588331",
+                serie_completa="G1S0005588331",
+                valor=6000.0,
+                loteria="LOTERIA DEL VALLE EN LINEA",
+                fecha_sorteo="30/12/2026",
+                hora_final="22:00:00",
+                modal_fields={"zona": "39628", "serie": "G1S0005588331"},
+            )
+            mock_client.buscar_formulario.return_value = lookup_ok
+            mock_client.registrar_anulacion.return_value = (True, "33001", {}, "OK")
+            processor = AnnulmentProcessor(settings=settings, client=mock_client, storage=storage)
+
+            processor.lookup_for_direct_insert(zona="39628", serie="G1S", numero="0005588331")
+            self.assertTrue(mock_client.buscar_formulario.call_args.kwargs.get("allow_expired"))
+
+            processor.direct_insert_annulment(
+                zona="39628",
+                serie="G1S",
+                numero="0005588331",
+                motivo="MAL IMPRESO",
+                nota="Informacion remontada",
+            )
+            self.assertTrue(mock_client.buscar_formulario.call_args.kwargs.get("allow_expired"))
+
 
 class ZoomRetryTests(unittest.TestCase):
     def setUp(self) -> None:

@@ -385,8 +385,16 @@ class ControlAnuladosClient:
         if not self._authenticated:
             self.login()
 
-    def buscar_formulario(self, zona: str, serie: str, numero: str) -> LookupResult:
+    def buscar_formulario(
+        self,
+        zona: str,
+        serie: str,
+        numero: str,
+        *,
+        allow_expired: bool = False,
+    ) -> LookupResult:
         """Consulta un formulario en `buscar-central.php` (solo lectura)."""
+        _ = allow_expired
         self._ensure_session()
         num_norm = normalize_numero(numero)
         payload = {

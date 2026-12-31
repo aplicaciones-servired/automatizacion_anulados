@@ -1201,7 +1201,12 @@ class AnnulmentProcessor:
         pdv_code_db = ""
         if eff_serie and eff_numero:
             try:
-                lookup = self.client.buscar_formulario(zona=suggested_zona, serie=eff_serie, numero=eff_numero)
+                lookup = self.client.buscar_formulario(
+                    zona=suggested_zona,
+                    serie=eff_serie,
+                    numero=eff_numero,
+                    allow_expired=True,
+                )
                 lookup_summary = self._lookup_to_summary(lookup)
                 pdv_code_db = lookup_summary["ubcneg_trtrio_codigo"]
             except Exception as exc:
@@ -1251,7 +1256,12 @@ class AnnulmentProcessor:
         if serie_err:
             raise ValueError(serie_err)
 
-        lookup = self.client.buscar_formulario(zona=zona_norm, serie=serie_norm, numero=numero_norm)
+        lookup = self.client.buscar_formulario(
+            zona=zona_norm,
+            serie=serie_norm,
+            numero=numero_norm,
+            allow_expired=True,
+        )
         summary = self._lookup_to_summary(lookup)
         matched_pv, pv_fallback = self._resolve_pdv_for_direct(
             zona=zona_norm,
@@ -1302,7 +1312,12 @@ class AnnulmentProcessor:
         if serie_err:
             raise ValueError(serie_err)
 
-        lookup = self.client.buscar_formulario(zona=zona_norm, serie=serie_norm, numero=numero_norm)
+        lookup = self.client.buscar_formulario(
+            zona=zona_norm,
+            serie=serie_norm,
+            numero=numero_norm,
+            allow_expired=True,
+        )
         if lookup.not_found or not lookup.found:
             raise ValueError(f"El formulario {serie_norm}{numero_norm} no se encontró en Oracle para {empresa}.")
         if lookup.already_annulled:

@@ -119,6 +119,14 @@ LOTERIES LO
 WHERE LO.CODIGO = CST.LOTERY
 """
 
+_ORACLE_LOOKUP_SQL_ALLOW_EXPIRED = _ORACLE_LOOKUP_SQL.replace(
+    "      AND F.FECHASORTEO >= TRUNC(CAST(SYSTIMESTAMP AT TIME ZONE 'America/Bogota' AS DATE))\n",
+    "",
+).replace(
+    "WHERE LO.CODIGO = CST.LOTERY",
+    "WHERE LO.CODIGO = CST.LOTERY\nORDER BY CST.FECHASORTEO DESC, CST.FECHA DESC",
+)
+
 
 def _ensure_oracle_client(lib_dir: str = "") -> None:
     """Inicializa `oracledb` en modo thick cuando se requiere conectar a Oracle 11g."""
@@ -265,7 +273,14 @@ class DirectAnuladosDBClient:
             self.mysql_db,
         )
 
-    def buscar_formulario(self, zona: str, serie: str, numero: str) -> LookupResult:
+    def buscar_formulario(
+        self,
+        zona: str,
+        serie: str,
+        numero: str,
+        *,
+        allow_expired: bool = False,
+    ) -> LookupResult:
         """Consulta el formulario en Oracle (incluyendo `UBCNEG_TRTRIO_CODIGO`) y verifica duplicado en MySQL."""
         zona_norm = str(zona).strip()
         if zona_norm not in _TABLE_BY_ZONA:
@@ -274,11 +289,12 @@ class DirectAnuladosDBClient:
         serie_norm = str(serie).strip().upper()
         num_norm = normalize_numero(numero)
         tabla_destino, _, _ = _TABLE_BY_ZONA[zona_norm]
+        query_sql = _ORACLE_LOOKUP_SQL_ALLOW_EXPIRED if allow_expired else _ORACLE_LOOKUP_SQL
 
         row = None
         with self._connect_oracle() as oconn:
             with oconn.cursor() as cur:
-                cur.execute(_ORACLE_LOOKUP_SQL, {"zona": zona_norm, "serie": serie_norm, "numero": num_norm})
+                cur.execute(query_sql, {"zona": zona_norm, "serie": serie_norm, "numero": num_norm})
                 row = cur.fetchone()
 
         if not row:
