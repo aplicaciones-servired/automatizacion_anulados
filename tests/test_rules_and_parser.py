@@ -1123,6 +1123,58 @@ class NonAnnulmentIgnoreTests(unittest.TestCase):
             self.assertEqual(outcome.reply_text, "")
             client.buscar_formulario.assert_not_called()
 
+    def test_online_lottery_allowed_only_when_mal_impreso(self) -> None:
+        from src.business.processor import _is_non_annulment_text
+        from src.extraction.vision import _is_promocional_product_text, infer_motivo_nota_from_text
+
+        self.assertFalse(_is_non_annulment_text("Lotería del Valle en línea fracción 1/3 salió mal el paso"))
+        self.assertTrue(_is_non_annulment_text("Devolución de loterías cundinamarca 3950-312-2 fracciones"))
+        self.assertEqual(infer_motivo_nota_from_text("salio mal el paso"), ("MAL IMPRESO", "Informacion remontada"))
+        self.assertFalse(_is_promocional_product_text("LOTERIA DEL VALLE EN LINEA Promocional :"))
+
+        lookup_online = LookupResult(
+            found=True,
+            can_annul=True,
+            zona="39628",
+            serie="G1S",
+            numero="0005588331",
+            serie_completa="G1S0005588331",
+            loteria="LOTERIA DEL VALLE EN LINEA",
+            fecha_sorteo="31/12/2026",
+            hora_final="22:00:00",
+            valor=6000.0,
+            modal_fields={"nombre_loteria": "LOTERIA DEL VALLE EN LINEA", "es_exento_minimo": "0"},
+        )
+        ticket_mal = ExtractedTicket(
+            tiene_marca_anulado=True,
+            serie="G1S",
+            numero="0005588331",
+            motivo="MAL IMPRESO",
+            nota="Informacion remontada",
+            observaciones="SALIO MAL EL PASO",
+            loteria_foto="LOTERIA DEL VALLE EN LINEA",
+            valor_foto=6000,
+            confianza=0.95,
+        )
+        ok_res = validate_ticket_for_annulment(ticket_mal, lookup_online, zona="39628", now=datetime(2026, 12, 31, 11, 0, 0))
+        self.assertTrue(ok_res.ok, msg=ok_res.reason)
+        self.assertEqual(ok_res.motivo, "MAL IMPRESO")
+        self.assertEqual(ok_res.nota, "Informacion remontada")
+
+        for bad_motivo, bad_nota in (
+            ("BIEN IMPRESO", "Otros"),
+            ("PROMOCIONAL", "Otros"),
+        ):
+            rej = validate_ticket_for_annulment(
+                ticket_mal.model_copy(update={"motivo": bad_motivo, "nota": bad_nota}),
+                lookup_online,
+                zona="39628",
+                now=datetime(2026, 12, 31, 11, 0, 0),
+            )
+            self.assertFalse(rej.ok)
+            self.assertEqual(rej.status_on_fail, "RECHAZADO")
+            self.assertIn("MAL IMPRESAS", rej.reason)
+
 
 class MultiTicketBatchTests(unittest.TestCase):
     def test_process_message_handles_two_tickets_in_one_photo(self) -> None:
@@ -4588,6 +4640,122 @@ class DirectWebInsertTests(unittest.TestCase):
                 processor,
             )
             self.assertEqual(err_zone["type"], "error")
+
+    def test_direct_insert_custom_fecha_hora_override_and_validation(self) -> None:
+        from src.infrastructure.db_backend import DirectAnuladosDBClient
+        from src.transport.bridge_worker import handle_command
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            settings = replace(_load_isolated_settings(root), dry_run=True)
+
+            # 1) DirectAnuladosDBClient escribe FECHA, HORA, HORA_CONSULTA y FECHASYS/FECHA_ACTUALIZACION personalizados
+            db_client = DirectAnuladosDBClient(
+                oracle_host="10.0.0.1",
+                oracle_port=1521,
+                oracle_sid="BDMM028",
+                oracle_user="ora_user",
+                oracle_pass="ora_pass",
+                mysql_host="10.0.0.2",
+                mysql_port=3306,
+                mysql_db="GAMBLE",
+                mysql_user="my_user",
+                mysql_pass="my_pass",
+                bot_user_label="BOT_ANULADOS",
+            )
+            cur = MagicMock()
+            cur.fetchone.return_value = None
+            cur.lastrowid = 99001
+            mconn = MagicMock()
+            mconn.cursor.return_value.__enter__.return_value = cur
+            mconn.cursor.return_value.__exit__.return_value = False
+
+            lookup_ok = LookupResult(
+                found=True,
+                can_annul=True,
+                zona="39628",
+                serie="G1S",
+                numero="0005083322",
+                serie_completa="G1S0005083322",
+                valor=6000.0,
+                loteria="VALLE",
+                fecha="31/12/2026",
+                hora="09:00:00",
+                hora_consulta="09:00:00",
+                fecha_sorteo="31/12/2026",
+                hora_final="22:00:00",
+                vendedor="ESTHER JULIA",
+                documento="31526727",
+                modal_fields={"zona": "39628", "serie": "G1S0005083322", "valor": "6000"},
+            )
+            with patch.object(db_client, "_connect_mysql", return_value=mconn):
+                ok, codigo, payload, _ = db_client.registrar_anulacion(
+                    lookup_ok,
+                    motivo="MAL IMPRESO",
+                    nota="Informacion remontada",
+                    observaciones="AJUSTE HORA",
+                    dry_run=False,
+                    fecha_override="30/12/2026",
+                    hora_override="19:45:30",
+                )
+            self.assertTrue(ok)
+            self.assertEqual(codigo, "99001")
+            self.assertEqual(payload["fecha"], "30/12/2026")
+            self.assertEqual(payload["hora"], "19:45:30")
+            self.assertEqual(payload["hora_consulta"], "19:45:30")
+            self.assertEqual(payload["fechasys"], "2026-12-30 19:45:30")
+
+            insert_main_sql, insert_main_params = cur.execute.call_args_list[1].args
+            self.assertIn("INSERT INTO `ANULADOS_NEW_JAMUNDI`", insert_main_sql)
+            self.assertEqual(insert_main_params[0], "30/12/2026")
+            self.assertEqual(insert_main_params[1], "19:45:30")
+            self.assertEqual(insert_main_params[11], "19:45:30")
+
+            insert_hist_sql, insert_hist_params = cur.execute.call_args_list[2].args
+            self.assertIn("INSERT INTO `HIST_ANULADOS_NEW_JAMUNDI`", insert_hist_sql)
+            self.assertNotIn("NOW()", insert_hist_sql)
+            self.assertEqual(insert_hist_params[10], "2026-12-30 19:45:30")
+            self.assertEqual(insert_hist_params[14], "2026-12-30 19:45:30")
+
+            # 2) bridge_worker propaga fecha_insercion y hora_insercion normalizadas y rechaza hora inválida
+            storage = AuditStorage(root / "direct_dt.db")
+            mock_client = MagicMock()
+            mock_client.buscar_formulario.return_value = lookup_ok
+            mock_client.registrar_anulacion.return_value = (True, "99002", payload, "OK")
+            processor = AnnulmentProcessor(settings=settings, client=mock_client, storage=storage)
+
+            resp = handle_command(
+                {
+                    "id": 506,
+                    "cmd": "direct_insert",
+                    "zona": "39628",
+                    "serie": "G1S",
+                    "numero": "0005083322",
+                    "motivo": "MAL IMPRESO",
+                    "nota": "Informacion remontada",
+                    "fecha_insercion": "2026-12-30",
+                    "hora_insercion": "19:45",
+                },
+                processor,
+            )
+            self.assertEqual(resp["type"], "direct_inserted")
+            self.assertEqual(mock_client.registrar_anulacion.call_args.kwargs["fecha_override"], "30/12/2026")
+            self.assertEqual(mock_client.registrar_anulacion.call_args.kwargs["hora_override"], "19:45:00")
+
+            bad_resp = handle_command(
+                {
+                    "id": 507,
+                    "cmd": "direct_insert",
+                    "zona": "39628",
+                    "serie": "G1S",
+                    "numero": "0005083322",
+                    "motivo": "MAL IMPRESO",
+                    "nota": "Informacion remontada",
+                    "hora_insercion": "25:99",
+                },
+                processor,
+            )
+            self.assertEqual(bad_resp["type"], "error")
 
 
 class ZoomRetryTests(unittest.TestCase):

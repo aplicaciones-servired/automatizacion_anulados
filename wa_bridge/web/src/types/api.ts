@@ -197,6 +197,13 @@ export interface ProcessOutcomeItem {
   codigo_generado?: string | null;
   detalle?: string;
   reply_text?: string;
+  payload_simulado?: {
+    fecha?: string;
+    hora?: string;
+    hora_consulta?: string;
+    fechasys?: string;
+    [key: string]: unknown;
+  } | null;
 }
 
 export interface ProcessWebPhotoPayload {
@@ -460,6 +467,8 @@ export interface DirectInsertPayload {
   foto_name?: string;
   image_data_url?: string;
   remitente?: string;
+  fecha_insercion?: string;
+  hora_insercion?: string;
 }
 
 export interface DirectInsertResponse {

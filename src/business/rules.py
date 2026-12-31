@@ -57,6 +57,23 @@ def parse_fecha_sorteo_date(fecha_sorteo: str) -> date | None:
     return None
 
 
+def is_online_lottery(lookup: LookupResult, extracted: ExtractedTicket | None = None) -> bool:
+    """Identifica colillas de lotería en línea (ej. LOTERIA DEL VALLE EN LINEA)."""
+    parts = [
+        str(lookup.loteria or ""),
+        str(lookup.modal_fields.get("nombre_loteria", "")),
+    ]
+    if extracted is not None:
+        parts.extend(
+            [
+                str(extracted.loteria_foto or ""),
+                str(extracted.observaciones or ""),
+            ]
+        )
+    combined = _norm_upper_no_accents(" ".join(parts))
+    return "EN LINEA" in combined
+
+
 def detect_special_draw_product(
     lookup: LookupResult,
     extracted: ExtractedTicket | None = None,
@@ -250,7 +267,18 @@ def validate_ticket_for_annulment(
     elif motivo in {"PROMOCIONAL", "BIEN IMPRESO"} and nota == "Formulario impreso en papel blanco":
         motivo = "EN BLANCO"
 
-    special_product = detect_special_draw_product(lookup, extracted)
+    online_lottery = is_online_lottery(lookup, extracted)
+    if online_lottery and motivo != "MAL IMPRESO":
+        return ValidationResult(
+            ok=False,
+            status_on_fail="RECHAZADO",
+            reason=(
+                "Las loterías en línea solo se pueden anular cuando están MAL IMPRESAS "
+                "(ej. información remontada, incompleta o daño de impresión)."
+            ),
+        )
+
+    special_product = None if online_lottery else detect_special_draw_product(lookup, extracted)
     if special_product is not None and motivo == "BIEN IMPRESO":
         motivo = "PROMOCIONAL"
     if (

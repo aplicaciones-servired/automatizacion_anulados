@@ -155,7 +155,7 @@ def _is_non_annulment_text(texto_mensaje: str) -> bool:
     if not norm:
         return False
     has_annul_kw = any(
-        kw in norm for kw in ("anula", "g1s", "g1m", "quincenazo", "dominguero", "ano nuevo", "fin de ano", "no imprim", "rollo", "mal impreso", "bien impreso", "remont")
+        kw in norm for kw in ("anula", "g1s", "g1m", "quincenazo", "dominguero", "ano nuevo", "fin de ano", "en linea", "no imprim", "rollo", "mal impreso", "bien impreso", "remont")
     )
     if has_annul_kw:
         return False
@@ -167,6 +167,40 @@ _NOISE_PHRASES_RE = re.compile(
     r"me\s+colabora[ns]?|me\s+ayuda[ns]?|gracias|valor|precio|cedula|c\.?c\.?)\b",
     flags=re.IGNORECASE,
 )
+
+
+def _normalize_direct_datetime(
+    fecha_insercion: str,
+    hora_insercion: str,
+) -> tuple[str | None, str | None]:
+    """Valida y normaliza fecha (`YYYY-MM-DD`/`DD/MM/YYYY` -> `DD/MM/YYYY`) y hora (`HH:MM`/`HH:MM:SS` -> `HH:MM:SS`)."""
+    fecha_raw = (fecha_insercion or "").strip()
+    hora_raw = (hora_insercion or "").strip()
+
+    fecha_norm: str | None = None
+    if fecha_raw:
+        parsed_date = None
+        for fmt in ("%Y-%m-%d", "%d/%m/%Y"):
+            try:
+                parsed_date = datetime.strptime(fecha_raw, fmt)
+                break
+            except ValueError:
+                continue
+        if parsed_date is None:
+            raise ValueError(f"Fecha de inserción inválida: '{fecha_raw}'. Use YYYY-MM-DD o DD/MM/YYYY.")
+        fecha_norm = parsed_date.strftime("%d/%m/%Y")
+
+    hora_norm: str | None = None
+    if hora_raw:
+        m = re.fullmatch(r"(\d{1,2}):(\d{2})(?::(\d{2}))?", hora_raw)
+        if not m:
+            raise ValueError(f"Hora de inserción inválida: '{hora_raw}'. Use HH:MM o HH:MM:SS.")
+        hh, mm, ss = int(m.group(1)), int(m.group(2)), int(m.group(3) or "0")
+        if not (0 <= hh <= 23 and 0 <= mm <= 59 and 0 <= ss <= 59):
+            raise ValueError(f"Hora de inserción fuera de rango: '{hora_raw}'.")
+        hora_norm = f"{hh:02d}:{mm:02d}:{ss:02d}"
+
+    return (fecha_norm, hora_norm)
 
 
 def _extract_clean_motivo_phrase(texto_mensaje: str) -> str:
@@ -1241,8 +1275,12 @@ class AnnulmentProcessor:
         texto_mensaje: str = "",
         foto_path: Path | None = None,
         remitente: str = "Panel Web (Directo)",
+        fecha_insercion: str = "",
+        hora_insercion: str = "",
     ) -> ProcessOutcome:
         """Inserta una anulación directamente en BD externa + SQLite omitiendo filtros de WhatsApp/bot."""
+        fecha_override, hora_override = _normalize_direct_datetime(fecha_insercion, hora_insercion)
+
         zona_norm = (zona or "").strip()
         if zona_norm not in ZONA_NAMES:
             raise ValueError(f"Zona inválida: {zona_norm}")
@@ -1288,13 +1326,18 @@ class AnnulmentProcessor:
             )
             obs_final = format_observacion("", pv_fallback, matched_pv)
 
-        ok, codigo, payload, msg = self.client.registrar_anulacion(
-            lookup,
-            motivo=motivo_norm,
-            nota=nota_clean,
-            observaciones=obs_final,
-            dry_run=False,
-        )
+        reg_kwargs: dict[str, Any] = {
+            "motivo": motivo_norm,
+            "nota": nota_clean,
+            "observaciones": obs_final,
+            "dry_run": False,
+        }
+        if fecha_override is not None:
+            reg_kwargs["fecha_override"] = fecha_override
+        if hora_override is not None:
+            reg_kwargs["hora_override"] = hora_override
+
+        ok, codigo, payload, msg = self.client.registrar_anulacion(lookup, **reg_kwargs)
         if not ok:
             raise ValueError(msg or "No se pudo insertar la anulación en la BD externa.")
 

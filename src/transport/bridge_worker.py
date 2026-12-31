@@ -595,6 +595,8 @@ def handle_command(
                 texto_mensaje=str(cmd.get("texto_mensaje") or ""),
                 foto_path=Path(foto_raw) if foto_raw else None,
                 remitente=str(cmd.get("remitente") or "Panel Web (Directo)"),
+                fecha_insercion=str(cmd.get("fecha_insercion") or ""),
+                hora_insercion=str(cmd.get("hora_insercion") or ""),
             )
             log.info(
                 "Inserción directa BD #%s -> [%s] serie=%s%s codigo=%s detalle=%s",

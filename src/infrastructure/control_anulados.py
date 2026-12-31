@@ -483,9 +483,16 @@ class ControlAnuladosClient:
         nota: str,
         observaciones: str = "",
         dry_run: bool = True,
+        fecha_override: str | None = None,
+        hora_override: str | None = None,
     ) -> tuple[bool, str | None, dict[str, str], str]:
         """Registra la anulación en `insert-central.php` (o la simula si `dry_run=True`)."""
         payload = self.build_insert_payload(lookup, motivo=motivo, nota=nota, observaciones=observaciones)
+        if fecha_override:
+            payload["fecha"] = fecha_override
+        if hora_override:
+            payload["hora"] = hora_override
+            payload["hora_consulta"] = hora_override
         serie_completa = payload.get("serie") or f"{lookup.serie}{lookup.numero}"
 
         if dry_run:

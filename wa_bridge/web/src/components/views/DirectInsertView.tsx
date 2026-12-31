@@ -1,4 +1,4 @@
-import { Copy, Database, Eye, ScanSearch, Search, Trash2, UploadCloud, Zap } from "lucide-react";
+import { Clock, Copy, Database, Eye, ScanSearch, Search, Trash2, UploadCloud, Zap } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { DashboardApiService } from "../../services/DashboardApiService";
 import { FormatService } from "../../services/FormatService";
@@ -46,6 +46,8 @@ export function DirectInsertView({
   const [motivo, setMotivo] = useState("");
   const [nota, setNota] = useState("");
   const [observaciones, setObservaciones] = useState("");
+  const [fechaInsercion, setFechaInsercion] = useState("");
+  const [horaInsercion, setHoraInsercion] = useState("");
   const [texto, setTexto] = useState("");
   const [autoRead, setAutoRead] = useState(true);
 
@@ -98,6 +100,8 @@ export function DirectInsertView({
       motivo: string;
       nota: string;
       observaciones: string;
+      fechaInsercion: string;
+      horaInsercion: string;
       texto: string;
       fotoName: string;
       dataUrl: string;
@@ -123,6 +127,8 @@ export function DirectInsertView({
           nota: cleanNota,
           observaciones: params.observaciones.trim(),
           texto_mensaje: params.texto.trim(),
+          fecha_insercion: params.fechaInsercion.trim() || undefined,
+          hora_insercion: params.horaInsercion.trim() || undefined,
           foto_name: params.fotoName || undefined,
           image_data_url: !params.fotoName && params.dataUrl ? params.dataUrl : undefined,
         });
@@ -137,6 +143,8 @@ export function DirectInsertView({
         clearPhoto();
         setNumero("");
         setObservaciones("");
+        setFechaInsercion("");
+        setHoraInsercion("");
         setTexto("");
         resetLookupSummary();
         setProgressText(`Insertado #${out?.codigo_generado || "OK"}`);
@@ -249,6 +257,8 @@ export function DirectInsertView({
           motivo: nextMotivo,
           nota: nextNota,
           observaciones: nextObs,
+          fechaInsercion,
+          horaInsercion,
           texto: targetTexto,
           fotoName: nextFotoName,
           dataUrl,
@@ -259,7 +269,7 @@ export function DirectInsertView({
         setBusy(false);
       }
     },
-    [api, motivo, nota, numero, observaciones, onNotify, runDirectInsert, serie]
+    [api, fechaInsercion, horaInsercion, motivo, nota, numero, observaciones, onNotify, runDirectInsert, serie]
   );
 
   const loadFile = useCallback(
@@ -609,6 +619,67 @@ export function DirectInsertView({
               />
             </div>
 
+            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-950/50">
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300">
+                  <Clock className="h-3.5 w-3.5 text-blue-500" />
+                  <span>Fecha y hora de inserción / consulta (opcional)</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => {
+                      const now = new Date();
+                      setFechaInsercion(FormatService.toLocalIsoDate(now));
+                      const hh = String(now.getHours()).padStart(2, "0");
+                      const mm = String(now.getMinutes()).padStart(2, "0");
+                      const ss = String(now.getSeconds()).padStart(2, "0");
+                      setHoraInsercion(`${hh}:${mm}:${ss}`);
+                    }}
+                    className="btn-ui py-0.5 text-[10.5px]"
+                  >
+                    Ahora
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy || (!fechaInsercion && !horaInsercion)}
+                    onClick={() => {
+                      setFechaInsercion("");
+                      setHoraInsercion("");
+                    }}
+                    className="btn-ui py-0.5 text-[10.5px]"
+                  >
+                    Limpiar
+                  </button>
+                </div>
+              </div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-[11px] font-medium text-slate-500">Fecha de inserción</label>
+                  <input
+                    type="date"
+                    value={fechaInsercion}
+                    onChange={(e) => setFechaInsercion(e.target.value)}
+                    className="input-ui"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-medium text-slate-500">Hora de inserción / consulta</label>
+                  <input
+                    type="time"
+                    step="1"
+                    value={horaInsercion}
+                    onChange={(e) => setHoraInsercion(e.target.value)}
+                    className="input-ui font-mono"
+                  />
+                </div>
+              </div>
+              <div className="mt-1.5 text-[10.5px] text-slate-400">
+                Si se deja vacío, usa la fecha y hora actual del servidor.
+              </div>
+            </div>
+
             {/* Resumen Oracle / Gemini */}
             <div className={`rounded-xl border p-3 text-xs ${lookupCardStyle}`}>
               {lookupError ? (
@@ -692,6 +763,8 @@ export function DirectInsertView({
                     motivo,
                     nota,
                     observaciones,
+                    fechaInsercion,
+                    horaInsercion,
                     texto,
                     fotoName: serverFotoName,
                     dataUrl: photoDataUrl,
@@ -747,6 +820,12 @@ export function DirectInsertView({
                   <strong>{out.motivo || ""}</strong> · {out.nota || ""}
                   {out.observaciones ? ` · ${out.observaciones}` : ""}
                 </div>
+                {(out.payload_simulado?.fecha || out.payload_simulado?.hora_consulta) && (
+                  <div className="mt-1 text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                    Fecha/Hora BD:{" "}
+                    {[out.payload_simulado?.fecha, out.payload_simulado?.hora_consulta].filter(Boolean).join(" ")}
+                  </div>
+                )}
                 {out.detalle && <div className="mt-1 text-[11px] text-slate-400">{out.detalle}</div>}
               </div>
             ))}

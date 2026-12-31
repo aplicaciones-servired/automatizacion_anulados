@@ -170,6 +170,8 @@ export class ToolsController extends BaseController {
       texto_mensaje: String(body.texto_mensaje || ""),
       foto_path: savedPath,
       remitente: String(body.remitente || "Panel Web (Directo)"),
+      fecha_insercion: String(body.fecha_insercion || "").trim(),
+      hora_insercion: String(body.hora_insercion || "").trim(),
     });
 
     this.sseHub.broadcast("record_processed", {

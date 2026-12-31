@@ -18,6 +18,19 @@ from src.business.rules import _now_bogota, parse_cierre_datetime
 
 logger = logging.getLogger(__name__)
 
+def _parse_mysql_fechasys(fecha_ddmmyyyy: str, hora_hhmmss: str) -> str:
+    """Convierte `DD/MM/YYYY` + `HH:MM:SS` a formato MySQL `YYYY-MM-DD HH:MM:SS`."""
+    f_clean = (fecha_ddmmyyyy or "").strip()
+    h_clean = (hora_hhmmss or "").strip() or "00:00:00"
+    if len(h_clean) == 5:
+        h_clean = f"{h_clean}:00"
+    try:
+        dt = datetime.strptime(f"{f_clean} {h_clean}", "%d/%m/%Y %H:%M:%S")
+    except ValueError:
+        dt = datetime.strptime(f"{f_clean} {h_clean}", "%Y-%m-%d %H:%M:%S")
+    return dt.strftime("%Y-%m-%d %H:%M:%S")
+
+
 _ORACLE_THICK_READY = False
 
 _TABLE_BY_ZONA: dict[str, tuple[str, str, str]] = {
@@ -401,6 +414,8 @@ class DirectAnuladosDBClient:
         nota: str,
         observaciones: str = "",
         dry_run: bool = True,
+        fecha_override: str | None = None,
+        hora_override: str | None = None,
     ) -> tuple[bool, str | None, dict[str, str], str]:
         """Inserta la anulación en `ANULADOS_NEW_*` y deja historial en `HIST_ANULADOS_NEW_*`."""
         if motivo not in VALID_MOTIVOS:
@@ -416,15 +431,16 @@ class DirectAnuladosDBClient:
         mf = lookup.modal_fields
         serie_completa = mf.get("serie") or lookup.serie_completa or f"{lookup.serie}{lookup.numero}"
         consecutivo = mf.get("consecutivo") or lookup.consecutivo
-        fecha = mf.get("fecha") or lookup.fecha or _now_bogota().strftime("%d/%m/%Y")
-        hora = mf.get("hora") or lookup.hora or _now_bogota().strftime("%H:%M:%S")
+        fecha = fecha_override or mf.get("fecha") or lookup.fecha or _now_bogota().strftime("%d/%m/%Y")
+        hora = hora_override or mf.get("hora") or lookup.hora or _now_bogota().strftime("%H:%M:%S")
         loteria = mf.get("loteria") or lookup.loteria
         hora_final = mf.get("hora_final") or lookup.hora_final
         valor = mf.get("valor") or _as_str(lookup.valor, "0")
         utilidad_c = mf.get("utilidad_c") or _as_str(lookup.utilidad, "0")
         documento_c = mf.get("documento_c") or lookup.documento
         nombre_c = mf.get("nombre_c") or lookup.vendedor
-        hora_consulta = mf.get("hora_consulta") or lookup.hora_consulta or _now_bogota().strftime("%H:%M:%S")
+        hora_consulta = hora_override or mf.get("hora_consulta") or lookup.hora_consulta or _now_bogota().strftime("%H:%M:%S")
+        fechasys_custom = _parse_mysql_fechasys(fecha, hora_consulta) if (fecha_override or hora_override) else None
 
         estado_guardar = "PENDIENTE" if motivo == "NO IMPRESO" else ""
         entrega_guardar = "N" if motivo == "NO IMPRESO" else "P"
@@ -459,6 +475,8 @@ class DirectAnuladosDBClient:
             "nota": nota,
             "observaciones_registro": obs_clean,
         }
+        if fechasys_custom:
+            payload["fechasys"] = fechasys_custom
 
         if dry_run:
             return (
@@ -514,27 +532,52 @@ class DirectAnuladosDBClient:
                 )
                 codigo = str(int(cur.lastrowid))
 
-                cur.execute(
-                    f"INSERT INTO `{tabla_hist}` "
-                    "(CODIGO, SERIE, VALOR, UTILIDAD_C, DOCUMENTO_C, NOMBRE_C, MOTIVO, FECHA, "
-                    "ESTADO_ENTREGA, ESTADO, FECHASYS, LOGIN, NOTA, OBSERVACIONES_REGISTRO, FECHA_ACTUALIZACION) "
-                    "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW(), %s, %s, %s, NOW())",
-                    (
-                        int(codigo),
-                        serie_completa,
-                        valor,
-                        utilidad_c,
-                        documento_c,
-                        nombre_c,
-                        motivo,
-                        fecha,
-                        entrega_guardar,
-                        estado_hist,
-                        login_hist,
-                        nota,
-                        obs_clean,
-                    ),
-                )
+                if fechasys_custom:
+                    cur.execute(
+                        f"INSERT INTO `{tabla_hist}` "
+                        "(CODIGO, SERIE, VALOR, UTILIDAD_C, DOCUMENTO_C, NOMBRE_C, MOTIVO, FECHA, "
+                        "ESTADO_ENTREGA, ESTADO, FECHASYS, LOGIN, NOTA, OBSERVACIONES_REGISTRO, FECHA_ACTUALIZACION) "
+                        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                        (
+                            int(codigo),
+                            serie_completa,
+                            valor,
+                            utilidad_c,
+                            documento_c,
+                            nombre_c,
+                            motivo,
+                            fecha,
+                            entrega_guardar,
+                            estado_hist,
+                            fechasys_custom,
+                            login_hist,
+                            nota,
+                            obs_clean,
+                            fechasys_custom,
+                        ),
+                    )
+                else:
+                    cur.execute(
+                        f"INSERT INTO `{tabla_hist}` "
+                        "(CODIGO, SERIE, VALOR, UTILIDAD_C, DOCUMENTO_C, NOMBRE_C, MOTIVO, FECHA, "
+                        "ESTADO_ENTREGA, ESTADO, FECHASYS, LOGIN, NOTA, OBSERVACIONES_REGISTRO, FECHA_ACTUALIZACION) "
+                        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW(), %s, %s, %s, NOW())",
+                        (
+                            int(codigo),
+                            serie_completa,
+                            valor,
+                            utilidad_c,
+                            documento_c,
+                            nombre_c,
+                            motivo,
+                            fecha,
+                            entrega_guardar,
+                            estado_hist,
+                            login_hist,
+                            nota,
+                            obs_clean,
+                        ),
+                    )
 
             mconn.commit()
             return (
