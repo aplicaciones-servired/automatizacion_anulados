@@ -127,6 +127,48 @@ _ORACLE_LOOKUP_SQL_ALLOW_EXPIRED = _ORACLE_LOOKUP_SQL.replace(
     "WHERE LO.CODIGO = CST.LOTERY\nORDER BY CST.FECHASORTEO DESC, CST.FECHA DESC",
 )
 
+_ORACLE_MONTH_ES: tuple[str, ...] = (
+    "ENE",
+    "FEB",
+    "MAR",
+    "ABR",
+    "MAY",
+    "JUN",
+    "JUL",
+    "AGO",
+    "SEP",
+    "OCT",
+    "NOV",
+    "DIC",
+)
+
+
+def _oracle_history_month_suffixes(ref_dt: datetime | None = None) -> list[str]:
+    """Devuelve sufijos mensuales `[MES_ACTUAL, MES_ANTERIOR]` para `HIST_FORMULARIOS_*` (ej. `['DIC2026', 'NOV2026']`)."""
+    now = ref_dt.replace(tzinfo=None) if ref_dt else _now_bogota()
+    cur_year, cur_month = now.year, now.month
+    prev_year, prev_month = (cur_year - 1, 12) if cur_month == 1 else (cur_year, cur_month - 1)
+    return [
+        f"{_ORACLE_MONTH_ES[cur_month - 1]}{cur_year}",
+        f"{_ORACLE_MONTH_ES[prev_month - 1]}{prev_year}",
+    ]
+
+
+def _build_oracle_lookup_sql(
+    form_table: str = "formularios",
+    det_table: str = "detalleformularios",
+    *,
+    allow_expired: bool = False,
+) -> str:
+    """Construye la consulta Oracle reemplazando tablas activas por históricas mensuales si aplica."""
+    base_sql = _ORACLE_LOOKUP_SQL_ALLOW_EXPIRED if allow_expired else _ORACLE_LOOKUP_SQL
+    if form_table == "formularios" and det_table == "detalleformularios":
+        return base_sql
+    return base_sql.replace(
+        "FROM formularios F,\n         detalleformularios DE,",
+        f"FROM {form_table} F,\n         {det_table} DE,",
+    )
+
 
 def _ensure_oracle_client(lib_dir: str = "") -> None:
     """Inicializa `oracledb` en modo thick cuando se requiere conectar a Oracle 11g."""
@@ -296,6 +338,28 @@ class DirectAnuladosDBClient:
             with oconn.cursor() as cur:
                 cur.execute(query_sql, {"zona": zona_norm, "serie": serie_norm, "numero": num_norm})
                 row = cur.fetchone()
+                if not row and allow_expired:
+                    for suffix in _oracle_history_month_suffixes():
+                        hist_form = f"HIST_FORMULARIOS_{suffix}"
+                        hist_det = f"HIST_DETAFORM_{suffix}"
+                        hist_sql = _build_oracle_lookup_sql(hist_form, hist_det, allow_expired=True)
+                        try:
+                            cur.execute(hist_sql, {"zona": zona_norm, "serie": serie_norm, "numero": num_norm})
+                            row = cur.fetchone()
+                            if row:
+                                logger.info(
+                                    "Formulario %s%s encontrado en histórico Oracle %s/%s (zona=%s).",
+                                    serie_norm,
+                                    num_norm,
+                                    hist_form,
+                                    hist_det,
+                                    zona_norm,
+                                )
+                                break
+                        except Exception as exc:
+                            if "ORA-00942" in str(exc):
+                                continue
+                            raise
 
         if not row:
             return LookupResult(

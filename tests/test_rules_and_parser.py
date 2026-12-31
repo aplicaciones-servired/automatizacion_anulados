@@ -4825,6 +4825,91 @@ class DirectWebInsertTests(unittest.TestCase):
             )
             self.assertTrue(mock_client.buscar_formulario.call_args.kwargs.get("allow_expired"))
 
+    def test_direct_insert_oracle_history_monthly_fallback(self) -> None:
+        from src.infrastructure.db_backend import DirectAnuladosDBClient, _oracle_history_month_suffixes
+
+        self.assertEqual(_oracle_history_month_suffixes(datetime(2026, 12, 31)), ["DIC2026", "NOV2026"])
+        self.assertEqual(_oracle_history_month_suffixes(datetime(2027, 1, 1)), ["ENE2027", "DIC2026"])
+
+        db_client = DirectAnuladosDBClient(
+            oracle_host="10.0.0.1",
+            oracle_port=1521,
+            oracle_sid="BDMM028",
+            oracle_user="ora_user",
+            oracle_pass="ora_pass",
+            mysql_host="10.0.0.2",
+            mysql_port=3306,
+            mysql_db="GAMBLE",
+            mysql_user="my_user",
+            mysql_pass="my_pass",
+            bot_user_label="BOT_ANULADOS",
+        )
+        fake_row = (
+            "31/12/2026",
+            "12:10:00",
+            "G1S0005588331",
+            "G1S0005588331",
+            "LVALLE",
+            "22:00:00",
+            6000.0,
+            500.0,
+            "38671176",
+            "MARIA MINDO",
+            "12:10:00",
+            "30/12/2026",
+            "12",
+            "LOTERIA DEL VALLE EN LINEA",
+            "3",
+            "15",
+            "1",
+            "0",
+            "39730",
+        )
+        executed_sqls: list[str] = []
+
+        def fake_execute(sql, params=None):
+            executed_sqls.append(sql)
+
+        ora_cur = MagicMock()
+        ora_cur.execute.side_effect = fake_execute
+        ora_cur.fetchone.side_effect = [None, fake_row]
+        oconn = MagicMock()
+        oconn.__enter__.return_value = oconn
+        oconn.__exit__.return_value = False
+        oconn.cursor.return_value.__enter__.return_value = ora_cur
+        oconn.cursor.return_value.__exit__.return_value = False
+
+        my_cur = MagicMock()
+        my_cur.fetchone.return_value = None
+        mconn = MagicMock()
+        mconn.cursor.return_value.__enter__.return_value = my_cur
+        mconn.cursor.return_value.__exit__.return_value = False
+
+        with (
+            patch.object(db_client, "_connect_oracle", return_value=oconn),
+            patch.object(db_client, "_connect_mysql", return_value=mconn),
+            patch("src.infrastructure.db_backend._oracle_history_month_suffixes", return_value=["DIC2026", "NOV2026"]),
+        ):
+            res = db_client.buscar_formulario("39628", "G1S", "0005588331", allow_expired=True)
+        self.assertTrue(res.found)
+        self.assertEqual(res.valor, 6000.0)
+        self.assertEqual(res.modal_fields["ubcneg_trtrio_codigo"], "39730")
+        self.assertEqual(len(executed_sqls), 2)
+        self.assertIn("FROM HIST_FORMULARIOS_DIC2026 F", executed_sqls[1])
+        self.assertIn("HIST_DETAFORM_DIC2026 DE", executed_sqls[1])
+
+        # allow_expired=False NO consulta tablas históricas mensuales
+        executed_sqls.clear()
+        ora_cur.fetchone.side_effect = [None]
+        with (
+            patch.object(db_client, "_connect_oracle", return_value=oconn),
+            patch("src.infrastructure.db_backend._oracle_history_month_suffixes", return_value=["DIC2026", "NOV2026"]),
+        ):
+            res_default = db_client.buscar_formulario("39628", "G1S", "0005588331", allow_expired=False)
+        self.assertFalse(res_default.found)
+        self.assertEqual(len(executed_sqls), 1)
+        self.assertNotIn("HIST_FORMULARIOS_", executed_sqls[0])
+
 
 class ZoomRetryTests(unittest.TestCase):
     def setUp(self) -> None:
